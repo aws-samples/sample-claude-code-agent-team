@@ -79,7 +79,9 @@ Plan -> Build (per group) -> Review -> Fix (if FAIL) -> Cleanup. See `fullstack-
 
 **Verify the verifier**: A green gate is not proof the gate is adequate. When a check passes, confirm it actually asserts what it claims (a license-header check that greps one line passed truncated headers; a `verify-codegen` target was itself broken; a task `Run:` of `go build`+`go vet` never ran the CI-blocking linter). When you find a silent-gap class, fix the *check*, not just the instances.
 
-**Safeguards**: Max 3 review cycles per group, then escalate. Log decisions in `decisions.md`. Same blocker twice -> escalate to user. Ground truth is disk + sentinels + `git diff` + `tasks.md`, not the task-store MCP or the mailbox — both lag and occasionally reset; when they disagree with disk, disk wins.
+**Review cycle budget**: Each group gets a **maximum of 3 review cycles, non-resetting**. A cycle is consumed when a synthesizer is **spawned**, not when it reports — so replacement reviewers and retries after an interruption or a resumed session count against the same 3. Never reset for a new fix wave, a new reviewer, a rewritten `review.md`, or a re-spawned pool; derive the next number from the `## Cycle N` sections already in `review.md`, not from memory. Cycle 1 is broad, cycle 2 verifies fixes and hunts regressions, **cycle 3 is terminal**. A FAIL in cycle 1 or 2 earns exactly one scoped fix wave; a FAIL in cycle 3 ends the automatic loop — preserve findings and evidence, mark the tasks `[!]`, and report the group blocked for the user. Never open cycle 4 without explicit user authorization logged in `decisions.md`, and don't route around the budget by relabelling a cycle a "quick recheck". Three FAILs mean the spec or the decomposition is wrong, not that a fourth pass is needed.
+
+**Safeguards**: Log decisions in `decisions.md`. Same blocker twice -> escalate to user. Ground truth is disk + sentinels + `git diff` + `tasks.md`, not the task-store MCP or the mailbox — both lag and occasionally reset; when they disagree with disk, disk wins.
 
 ## Spec and Document Formats
 

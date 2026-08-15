@@ -12,16 +12,16 @@ This repo provides a sample `.claude` configuration with four core agents that w
 
 | Agent | Role | Model | Effort |
 |-------|------|-------|--------|
-| **fullstack-agent** | Team lead — researches, designs specs, creates plans, delegates work | opus | xhigh |
+| **fullstack-agent** | Team lead — researches, designs specs, creates plans, delegates work | opus | high |
 | **coding-agent** | Implements features and writes tests from specs | sonnet | high |
 | **devops-agent** | Infrastructure, CI/CD, containers, and documentation | sonnet | xhigh |
-| **review-agent** | Reviews implementations for correctness, security, and quality | opus | max |
+| **review-agent** | Reviews implementations for correctness, security, and quality | opus | xhigh |
 
 Additional on-demand agents:
 
 | Agent | Role | Model | Effort |
 |-------|------|-------|--------|
-| **sa-agent** | AWS Solutions Architect — Well-Architected reviews, cost/security | opus | high |
+| **sa-agent** | AWS Solutions Architect — Well-Architected reviews, cost/security | opus | medium |
 
 ## How It Works
 
@@ -35,7 +35,9 @@ fullstack-agent (plan + research)
 1. **Plan** — `fullstack-agent` researches the problem, writes a spec (`spec.md`, `design.md`), and creates a **wide, file-disjoint** task plan (`tasks.md`) sized so a pool of same-role agents can each claim a task at once
 2. **Build** — `fullstack-agent` spawns parallel worker pools (up to **6 `coding`**, **2 `devops`**, **4 `review`**) as named background `Agent` teammates in the session's implicit team; instances self-claim unclaimed, unblocked tasks from the shared queue and drain it concurrently
 3. **Review** — the `review-agent` pool reviews in parallel: analysts each review a disjoint slice and message findings to one **synthesizer**, who merges everything into a single `review.md` and emits the group verdict (exactly one `review.md` and one PASS/FAIL per cycle; a lone reviewer handles small, cohesive groups)
-4. **Fix** — if any scope review fails, `fullstack-agent` creates fix tasks and loops back to build
+4. **Fix** — if any scope review fails, `fullstack-agent` creates fix tasks scoped to the findings and loops back to build
+
+The build-review loop is bounded: each group gets a **non-resetting maximum of 3 review cycles**. A cycle is spent when a synthesizer is *spawned* (replacements and retries after an interruption included), cycle 3 is **terminal**, and a cycle-3 FAIL reports the group blocked for your decision instead of starting a fourth round.
 
 Pool sizes are ceilings, not quotas — the lead sizes each pool to the parallel width of the task graph (tiny jobs spawn 1 each). Agents coordinate through shared tasks (`TaskCreate`/`TaskUpdate`/`TaskList`) and direct messaging (`SendMessage`); the lead spawns teammates as named background `Agent` instances in the session's implicit team, which is cleaned up automatically when the session ends.
 

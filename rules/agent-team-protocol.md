@@ -39,6 +39,15 @@ Before marking ANY task complete:
 
 If verification fails and you can't fix it within scope, mark `[!]` with the specific failure.
 
+## Review Cycle Budget (All Teammates)
+
+Each task group has a **hard, non-resetting budget of 3 review cycles**. Every teammate needs to know this, not just the lead and the reviewers, because fix-wave scope and completion reports depend on it.
+
+- A cycle is consumed when a review **synthesizer is spawned**, before its verdict exists. Replacement reviewers and retries after an interruption, a crash, or a resumed session count against the same 3 — nothing resets the count.
+- A FAIL in cycle 1 or 2 produces **exactly one** scoped fix wave. Fix only the reported Critical/Warning findings in your assigned files; unrequested extras widen what the next cycle must re-verify and have burned cycles before.
+- **Cycle 3 is terminal.** If it does not PASS, no further fix or review work is spawned: findings and verification evidence are preserved, affected tasks are marked `[!]`, and the group is reported **blocked** for the user's decision.
+- Do not propose, request, or imply that a fourth cycle, a fresh reviewer, or a re-split of the group earns a new count. Only the user can authorize more cycles, and that is logged in `decisions.md`.
+
 ## Enforced Hooks (Automated Guardrails)
 
 Three settings.json hooks enforce this protocol automatically when an agent team is active. They are **fail-open** (a hook error never blocks you) and log every decision to `~/.claude/logs/team-hooks.jsonl`. Scripts live at `hooks/` in this project (resolved via `$CLAUDE_PROJECT_DIR`).

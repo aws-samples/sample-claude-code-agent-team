@@ -40,4 +40,6 @@ Reason: <one-line if FAIL>
 
 ---
 
-> **Cycle focus:** Cycle 1 = full review, wide net. Cycle 2 = verify fixes + regressions, flag only new Critical/Warning. Cycle 3 = final verification; if issues persist, summarize for user escalation. Max 3 cycles per group.
+> **Cycle focus:** Cycle 1 = full review, wide net. Cycle 2 = verify fixes + regressions, flag only new Critical/Warning. Cycle 3 = **terminal** final verification; if issues persist, preserve them here and report the group blocked for user escalation.
+>
+> **Budget:** 3 cycles per group, **non-resetting**. A cycle is spent when a synthesizer is *spawned* — replacements and retries after an interruption count too. Derive the next cycle number from the `## Cycle N` sections already in this file, never from memory. Never open cycle 4 without explicit user authorization logged in `decisions.md`.

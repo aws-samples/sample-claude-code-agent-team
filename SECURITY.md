@@ -258,5 +258,5 @@ Each phase must be verified before proceeding to the next:
 |------|-----------|--------|------------|
 | Agent coordination failure | Medium | Low | Task tracking system + SendMessage protocol + blocker escalation |
 | Uncontrolled AWS resource creation | Low | High | CDK diff review + user confirmation + cost-center tagging |
-| Review cycle infinite loop | Low | Low | Max 3 review cycles then escalate |
+| Review cycle infinite loop | Low | Low | Non-resetting max of 3 review cycles per group (counted at synthesizer spawn); cycle 3 terminal, then escalate |
 | Agent generates incorrect IaC | Medium | Medium | cdk synth + cdk diff + review-agent + sa-agent Well-Architected review |
