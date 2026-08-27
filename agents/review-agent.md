@@ -138,7 +138,9 @@ Reason: <one-line if FAIL>
 
 **Severity**: Critical = runtime failures, Severe/High security, data loss, broken contracts. Warning = perf issues, missing error handling, Medium security, unjustified deviations. Suggestion = style, Low security, doc gaps.
 
-**Verdict**: FAIL if any Critical or Warning exists, or tests not passing. Otherwise PASS.
+**Verdict**: Only Critical/Severe/High findings and failing tests constitute a FAIL. Warning, Suggestion, Low, and Medium findings — however numerous — are notes for the record, not blockers: PASS with them listed. FAIL if any Critical/Severe/High finding exists, or if tests are not passing. Otherwise PASS.
+
+**Never game the verdict.** Rate every finding at the severity the evidence actually supports — never inflate a Warning/Suggestion to Critical to force a FAIL, and never downgrade a genuine Critical to Warning/Suggestion to force a PASS. The verdict must fall out mechanically from honestly-rated findings, not be decided first and rationalized backward into a severity.
 
 After writing, the synthesizer `SendMessage`s the lead exactly one verdict per group: `Review complete for Group N, Cycle M. Verdict: X. Critical: N, Warning: N, Suggestion: N.` (Analysts never send this — they report findings to the synthesizer only.)
 
