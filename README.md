@@ -12,7 +12,7 @@ This repo provides a sample `.claude` configuration with four core agents that w
 
 | Agent | Role | Model | Effort |
 |-------|------|-------|--------|
-| **fullstack-agent** | Team lead — researches, designs specs, creates plans, delegates work | opus | high |
+| **fullstack-agent** | Planning lead — researches, designs specs, creates plans, then hands the lead role to the main agent | opus | high |
 | **coding-agent** | Implements features and writes tests from specs | sonnet | high |
 | **devops-agent** | Infrastructure, CI/CD, containers, and documentation | sonnet | xhigh |
 | **review-agent** | Reviews implementations for correctness, security, and quality | opus | xhigh |
@@ -26,18 +26,21 @@ Additional on-demand agents:
 ## How It Works
 
 ```
-fullstack-agent (plan + research)
-   → coding-agent ×N + devops-agent ×N (build in parallel, self-claiming from a shared queue)
-   → review-agent ×N (analysts review slices in parallel; 1 synthesizer owns the verdict)
-   → fullstack-agent (reads the synthesizer's single verdict → next group or fix)
+fullstack-agent (plan + research) → Handoff Package
+   → main agent assumes the lead role and drives the build
+      → coding-agent ×N + devops-agent ×N (build in parallel, self-claiming from a shared queue)
+      → review-agent ×N (analysts review slices in parallel; 1 synthesizer owns the verdict)
+      → main agent (reads the synthesizer's single verdict → next group or fix)
 ```
 
 1. **Plan** — `fullstack-agent` researches the problem, writes a spec (`spec.md`, `design.md`), and creates a **wide, file-disjoint** task plan (`tasks.md`) sized so a pool of same-role agents can each claim a task at once
-2. **Build** — `fullstack-agent` spawns parallel worker pools (up to **6 `coding`**, **2 `devops`**, **4 `review`**) as named background `Agent` teammates in the session's implicit team; instances self-claim unclaimed, unblocked tasks from the shared queue and drain it concurrently
+1a. **Hand off** — `fullstack-agent` stops there and returns a **Handoff Package** (spawn plan, `TaskCreate` payloads, group order, open risks) asking the **main agent** to assume the lead role. A subagent either cannot spawn teammates at all (the harness allows one nesting level) or coordinates them unreliably across that boundary, so the main agent drives the pool from the top of the session. The lead is a *role* — teammates message whoever holds it
+2. **Build** — the lead-role holder (the main agent) spawns parallel worker pools (up to **6 `coding`**, **2 `devops`**, **4 `review`**) as named background `Agent` teammates in the session's implicit team; instances self-claim unclaimed, unblocked tasks from the shared queue and drain it concurrently
 3. **Review** — the `review-agent` pool reviews in parallel: analysts each review a disjoint slice and message findings to one **synthesizer**, who merges everything into a single `review.md` and emits the group verdict (exactly one `review.md` and one PASS/FAIL per cycle; a lone reviewer handles small, cohesive groups)
-4. **Fix** — if any scope review fails, `fullstack-agent` creates fix tasks scoped to the findings and loops back to build
+4. **Fix** — if a review fails, the lead creates fix tasks scoped to the findings and loops back to build, re-verified by the next cycle of that same review scope
+5. **End-to-end review** — once every group has PASSed, one final review of the *integrated* deliverable (`review-e2e.md`): cross-group seams, end-to-end flows against the spec's acceptance criteria, whole-repo security/IaC posture, and any live-validation gate not yet run against the assembled system
 
-The build-review loop is bounded: each group gets a **non-resetting maximum of 3 review cycles**. A cycle is spent when a synthesizer is *spawned* (replacements and retries after an interruption included), cycle 3 is **terminal**, and a cycle-3 FAIL reports the group blocked for your decision instead of starting a fourth round.
+The build-review loop is bounded: **3 review cycles per review scope, non-resetting**. Each task group is a scope with its own 3 (`review.md`), and the end-to-end review is a separate scope with its own 3 (`review-e2e.md`) — the counts are independent and never pooled, so an unused group cycle can't fund the end-to-end pass and the end-to-end pass is not a fourth cycle for a group that already failed 3 times. A cycle is spent when a synthesizer is *spawned* (replacements and retries after an interruption included), cycle 3 is **terminal**, and a cycle-3 FAIL reports that scope — the group, or the whole deliverable — blocked for your decision instead of starting a fourth round.
 
 Pool sizes are ceilings, not quotas — the lead sizes each pool to the parallel width of the task graph (tiny jobs spawn 1 each). Agents coordinate through shared tasks (`TaskCreate`/`TaskUpdate`/`TaskList`) and direct messaging (`SendMessage`); the lead spawns teammates as named background `Agent` instances in the session's implicit team, which is cleaned up automatically when the session ends.
 
@@ -171,7 +174,7 @@ No hook-path edits are needed here: the bundled `settings.json` already resolves
 
 ```
 ├── agents/                     # Agent definitions (markdown prompts with frontmatter)
-│   ├── fullstack-agent.md      # Team lead — architecture, planning, coordination
+│   ├── fullstack-agent.md      # Planning lead — architecture, planning, then handoff to the main agent
 │   ├── coding-agent.md         # Implements features and tests
 │   ├── devops-agent.md         # Infrastructure, CI/CD, containers, docs
 │   ├── review-agent.md         # Code review and quality verification

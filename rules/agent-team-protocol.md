@@ -1,6 +1,8 @@
 # Agent Team Protocol
 
-Shared protocol for all agent team teammates. The team lead (`fullstack-agent`) coordinates; all other agents are teammates. This file is loaded as a global rule for every session — every teammate inherits it as priming, no `Skill` invocation required.
+Shared protocol for all agent team teammates. A **team lead** coordinates; all other agents are teammates. This file is loaded as a global rule for every session — every teammate inherits it as priming, no `Skill` invocation required.
+
+**The lead is a role, not a fixed agent.** `fullstack-agent` does the planning (spec, design, tasks) and then hands the lead role to the **main agent**, which spawns the pool, owns the shared task store, and drives the build-review loop. So the agent that spawned you and messages you *is* the lead — reply to it, not to a remembered `fullstack-agent` instance. Do not expect a separate `fullstack` teammate to be alive during the build; if you need a planning decision, ask the lead that dispatched you.
 
 ## Teammate Lifecycle
 
@@ -41,12 +43,21 @@ If verification fails and you can't fix it within scope, mark `[!]` with the spe
 
 ## Review Cycle Budget (All Teammates)
 
-Each task group has a **hard, non-resetting budget of 3 review cycles**. Every teammate needs to know this, not just the lead and the reviewers, because fix-wave scope and completion reports depend on it.
+The budget is **3 review cycles per review scope, hard and non-resetting**. Every teammate needs to know this, not just the lead and the reviewers, because fix-wave scope and completion reports depend on it.
+
+**Two kinds of scope, each with its own independent 3:**
+
+- **Each task group** — up to 3 cycles, recorded as `## Cycle N` sections in `review.md`. Per group, not shared across groups: one group exhausting its 3 does not reduce another group's allowance.
+- **The end-to-end review** — the final pass over the whole integrated deliverable, after every group has PASSed — up to 3 cycles of its own, recorded in `review-e2e.md`.
+
+The two counts never mix. An unused group cycle cannot be spent on the end-to-end pass, an end-to-end cycle cannot be spent re-reviewing one group, and the end-to-end pass is **not** a fourth cycle for a group that already failed 3 times. Every review handoff names its scope and cycle ("Group 2, cycle 3" / "end-to-end, cycle 1"); if yours doesn't, ask before working from a guess.
+
+Within a scope:
 
 - A cycle is consumed when a review **synthesizer is spawned**, before its verdict exists. Replacement reviewers and retries after an interruption, a crash, or a resumed session count against the same 3 — nothing resets the count.
-- A FAIL in cycle 1 or 2 produces **exactly one** scoped fix wave. Fix only the reported Critical/Warning findings in your assigned files; unrequested extras widen what the next cycle must re-verify and have burned cycles before.
-- **Cycle 3 is terminal.** If it does not PASS, no further fix or review work is spawned: findings and verification evidence are preserved, affected tasks are marked `[!]`, and the group is reported **blocked** for the user's decision.
-- Do not propose, request, or imply that a fourth cycle, a fresh reviewer, or a re-split of the group earns a new count. Only the user can authorize more cycles, and that is logged in `decisions.md`.
+- A FAIL in cycle 1 or 2 produces **exactly one** scoped fix wave, re-verified by the next cycle **of that same scope**. Fix only the reported Critical/Warning findings in your assigned files; unrequested extras widen what the next cycle must re-verify and have burned cycles before.
+- **Cycle 3 is terminal.** If it does not PASS, no further fix or review work is spawned in that scope: findings and verification evidence are preserved, affected tasks are marked `[!]`, and the scope — the group, or the whole deliverable if it was the end-to-end pass — is reported **blocked** for the user's decision.
+- Do not propose, request, or imply that a fourth cycle, a fresh reviewer, a re-split of the group, or a switch of scope earns a new count. Only the user can authorize more cycles, and that is logged in `decisions.md`.
 
 ## Enforced Hooks (Automated Guardrails)
 

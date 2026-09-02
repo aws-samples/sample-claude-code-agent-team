@@ -4,20 +4,20 @@ This document describes the architecture of the Claude Code multi-agent developm
 
 ## System Overview
 
-The system consists of a team lead agent (`fullstack-agent`) that coordinates specialized teammates through a spec-driven build-review loop. Agents communicate via shared tasks and direct messaging within a single Claude Code session.
+The system runs a spec-driven build-review loop over specialized teammates. `fullstack-agent` owns the planning phase, then hands the **lead role** to the main agent, which spawns the pool, owns the shared task store, and drives the loop — a subagent cannot spawn teammates and coordinates them unreliably across the nesting boundary. Agents communicate via shared tasks and direct messaging within a single Claude Code session.
 
 ```
-User -> fullstack-agent (plan) -> [coding-agent, devops-agent] (build in parallel) -> review-agent (verify) -> fullstack-agent (next group or fix)
+User -> fullstack-agent (plan) -> handoff -> main agent as lead -> [coding-agent, devops-agent] (build in parallel) -> review-agent (verify) -> main agent (next group or fix)
 ```
 
 ## Agent Roles
 
 | Agent | Responsibility | Model | Writes To |
 |-------|---------------|-------|-----------|
-| fullstack-agent | Architecture, planning, coordination | opus | spec.md, design.md, tasks.md, decisions.md |
+| fullstack-agent | Architecture, planning, handoff to the main agent | opus | spec.md, design.md, tasks.md, decisions.md |
 | coding-agent | Application code and tests | sonnet | Source code, test files |
 | devops-agent | Infrastructure, CI/CD, containers, docs | sonnet | IaC files, CI configs, READMEs |
-| review-agent | Code review and quality verification | opus | review.md only |
+| review-agent | Code review and quality verification | opus | review.md (per group), review-e2e.md (end-to-end) only |
 | sa-agent | Well-Architected reviews (on-demand) | opus | sa-review.md |
 
 ## Coordination Model

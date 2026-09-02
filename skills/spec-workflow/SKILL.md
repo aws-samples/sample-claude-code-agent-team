@@ -16,7 +16,8 @@ Create a spec before any non-trivial work — if it touches multiple files, invo
   spec.md          # Design decisions, requirements, constraints
   design.md        # Architecture, repo structure, infrastructure design (optional)
   tasks.md         # Parallelized task list with agent assignments
-  review.md        # review-agent findings per cycle (PASS/FAIL)
+  review.md        # per-group review findings per cycle (PASS/FAIL)
+  review-e2e.md    # end-to-end review of the integrated deliverable (own cycles, own 3-cycle budget)
   sa-review.md     # sa-agent Well-Architected findings (optional)
   decisions.md     # Mid-flight decision log
   requirements.md  # From /brainstorm (optional)
@@ -65,7 +66,9 @@ Maximize parallelism: no shared file writes -> same group. Infrastructure before
 
 ## Development Loop
 
-Plan -> Build (per group) -> Review -> Fix (if FAIL) -> Cleanup. See `fullstack-agent` system prompt for the detailed phase steps.
+Plan -> **hand the lead role to the main agent** -> Build (per group) -> Review -> Fix (if FAIL) -> End-to-end review -> Docs -> Cleanup. See `fullstack-agent` system prompt for the detailed phase steps.
+
+`fullstack-agent` owns Phase 1 only: it writes the spec, design, and task plan, then returns a **Handoff Package** (spawn plan + `TaskCreate` payloads + group order + open risks) and stops. A subagent either cannot spawn teammates at all or coordinates them unreliably across the nesting boundary, so the **main agent** assumes the lead role from Phase 2 on — it spawns the pool, owns the shared task store, and drives the build-review loop. The lead is a role; whoever holds it is who teammates message.
 
 **Security scan remediation priority**: (1) Critical findings — immediate fix required. Run scans: `bandit -r src/ -f json -o .claude/specs/<slug>/bandit-results.json`, `semgrep --config auto --json -o .claude/specs/<slug>/semgrep-results.json`, `safety check --json > .claude/specs/<slug>/safety-results.json`, `checkov -d infra/ -o json > .claude/specs/<slug>/checkov-results.json`. (2) High findings — fix or document risk acceptance with compensating controls before merge, (3) Medium findings — fix within sprint or document acceptance.
 
@@ -79,7 +82,7 @@ Plan -> Build (per group) -> Review -> Fix (if FAIL) -> Cleanup. See `fullstack-
 
 **Verify the verifier**: A green gate is not proof the gate is adequate. When a check passes, confirm it actually asserts what it claims (a license-header check that greps one line passed truncated headers; a `verify-codegen` target was itself broken; a task `Run:` of `go build`+`go vet` never ran the CI-blocking linter). When you find a silent-gap class, fix the *check*, not just the instances.
 
-**Review cycle budget**: Each group gets a **maximum of 3 review cycles, non-resetting**. A cycle is consumed when a synthesizer is **spawned**, not when it reports — so replacement reviewers and retries after an interruption or a resumed session count against the same 3. Never reset for a new fix wave, a new reviewer, a rewritten `review.md`, or a re-spawned pool; derive the next number from the `## Cycle N` sections already in `review.md`, not from memory. Cycle 1 is broad, cycle 2 verifies fixes and hunts regressions, **cycle 3 is terminal**. A FAIL in cycle 1 or 2 earns exactly one scoped fix wave; a FAIL in cycle 3 ends the automatic loop — preserve findings and evidence, mark the tasks `[!]`, and report the group blocked for the user. Never open cycle 4 without explicit user authorization logged in `decisions.md`, and don't route around the budget by relabelling a cycle a "quick recheck". Three FAILs mean the spec or the decomposition is wrong, not that a fourth pass is needed.
+**Review cycle budget**: The budget is **3 review cycles per review scope, non-resetting**, and there are two kinds of scope with independent counts. **Each task group** gets its own 3 (tracked as `## Cycle N` sections in `review.md`) — per group, not pooled across groups. **The end-to-end review** — the final pass over the whole integrated deliverable, run after every group has PASSed, covering cross-group integration seams, end-to-end flows against `spec.md` acceptance criteria, whole-repo security/IaC posture, and any live-validation gate not yet run against the assembled system — gets its own 3 (tracked in `review-e2e.md`). The counts never mix: an unused group cycle cannot fund the end-to-end pass, an end-to-end cycle cannot re-review one group, and the end-to-end pass is not a fourth cycle for a group that already failed 3 times. Name the scope and cycle in every handoff. A cycle is consumed when a synthesizer is **spawned**, not when it reports — so replacement reviewers and retries after an interruption or a resumed session count against the same 3. Never reset for a new fix wave, a new reviewer, a rewritten review file, or a re-spawned pool; derive the next number from the `## Cycle N` sections already in that scope's file, not from memory. Cycle 1 is broad, cycle 2 verifies fixes and hunts regressions, **cycle 3 is terminal**. A FAIL in cycle 1 or 2 earns exactly one scoped fix wave, re-verified by the next cycle of that same scope; a FAIL in cycle 3 ends the automatic loop for that scope — preserve findings and evidence, mark the tasks `[!]`, and report the group (or the whole deliverable, for end-to-end) blocked for the user. Never open cycle 4 in a scope without explicit user authorization logged in `decisions.md`, and don't route around the budget by relabelling a cycle a "quick recheck". Three FAILs mean the spec or the decomposition is wrong, not that a fourth pass is needed.
 
 **Safeguards**: Log decisions in `decisions.md`. Same blocker twice -> escalate to user. Ground truth is disk + sentinels + `git diff` + `tasks.md`, not the task-store MCP or the mailbox — both lag and occasionally reset; when they disagree with disk, disk wins.
 

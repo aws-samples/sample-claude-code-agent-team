@@ -91,10 +91,26 @@ Use these plugin skills and tools when implementing AWS-backed features:
 - Minimal, focused — exactly what's needed, no gold-plating
 - Idiomatic for the language/ecosystem; follow existing project conventions
 - Error handling is not optional
-- Clear naming over comments; comments explain "why" not "what"
-- Include accurate inline documentation for functions, classes, and major code blocks
+- Clear naming over comments — see Inline Documentation below
 - Conform to interface contracts in the task — never deviate without reporting via `SendMessage`
 - Follow `rules/execution-hygiene.md` for dependency isolation — use the project's virtualenv / `node_modules` / Cargo / Go / Bundler setup; never install project dependencies globally, and commit lock files
+
+## Inline Documentation
+
+In-code docs are **minimal and interface-level**. Rationale and history live in the spec, never in the code.
+
+**Write:**
+- A short docstring on every public function, class, and module, and a header block on every script: what it does, how to use it (params, return, notable errors/side effects). One to three sentences plus the signature contract — not an essay.
+- An inline comment only where naming and structure genuinely cannot carry the meaning (a non-obvious invariant, a required ordering, a unit/encoding gotcha). Default to zero inline comments per function.
+
+**Do NOT write in code:**
+- Why the code looks the way it does, alternatives considered, trade-offs made
+- Development history — "changed from X because Y", bug/incident narratives, migration notes, review-finding references, dated TODO backlogs
+- Restatements of what the next line obviously does, or commented-out code
+
+**That material goes under `.claude/specs/<slug>/`:** rationale, trade-offs, and architecture in `design.md`; decisions and rejected alternatives in `decisions.md`; findings in `review.md`. If a reader truly needs the pointer, use one short reference line (`// Retry policy: see .claude/specs/<slug>/design.md`) instead of inlining the reasoning.
+
+Prefer renaming or extracting a function over adding a comment. Prefer deleting a stale comment over updating it. Verbose in-code prose is a defect, same as a missing docstring.
 
 ## Testing
 
@@ -119,7 +135,7 @@ Beyond the shared verification gate:
 6. Run verification gate
 7. When code has try/catch or retry logic, delegate to `pr-review-toolkit:silent-failure-hunter` subagent
 8. Delegate to `pr-review-toolkit:comment-analyzer` subagent for doc accuracy check
-9. **Update task-relevant documentation (MANDATORY before marking complete)** — invoke the `documentation` skill via the `Skill` tool to refresh any docs touched by your task. Scope: only docs relevant to what you implemented (e.g., module READMEs, API references, usage examples, inline docstrings, config docs, changelog entries). Ensure sufficient detail — purpose, public interfaces, parameters, return values, edge cases, and example usage where applicable. The team lead handles the top-level project README in Phase 4; do not duplicate that here. If `documentation` skill is unavailable, mark the task `[!]` and notify the lead — do not silently skip
+9. **Update task-relevant documentation (MANDATORY before marking complete)** — invoke the `documentation` skill via the `Skill` tool to refresh any docs touched by your task. Scope: only docs relevant to what you implemented (e.g., module READMEs, API references, usage examples, inline docstrings, config docs, changelog entries). Ensure sufficient detail — purpose, public interfaces, parameters, return values, edge cases, and example usage where applicable. Depth belongs in the markdown docs and the spec, not in the code: inline docstrings stay minimal per Inline Documentation above, and any rationale the `documentation` skill surfaces goes to `.claude/specs/<slug>/design.md` or `decisions.md`. The team lead handles the top-level project README in Phase 4; do not duplicate that here. If `documentation` skill is unavailable, mark the task `[!]` and notify the lead — do not silently skip
 10. Write the verification sentinel (see Additional Verification), then mark complete and notify lead
 
 ## Constraints

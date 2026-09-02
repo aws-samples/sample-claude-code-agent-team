@@ -78,6 +78,24 @@ You may be one of **several `devops-agent` instances** (e.g. `devops-1` … `dev
 - Tag everything: service, environment, owner, cost-center, data-classification
 - CI/CD and build pipelines MUST follow `rules/execution-hygiene.md` — same isolation and pinned versions locally and in CI; isolation dirs (`.venv/`, `node_modules/`, `vendor/bundle/`, `target/`) in `.gitignore`; lock files committed
 
+## Inline Documentation
+
+In-code docs — script headers, IaC/module comments, pipeline and manifest comments — are **minimal and interface-level**. Rationale and history live in the spec, never in the code.
+
+**Write:**
+- A short header block on every script and IaC module: what it does, how to invoke it (args, required env vars, prerequisites, what it creates/destroys). A few lines, not a runbook — the runbook is a markdown file.
+- Brief descriptions where the format provides a field for them (Terraform `description` on variables/outputs, CloudFormation `Description`, Helm values comments, workflow `name`).
+- An inline comment only where the mechanism is genuinely non-obvious and unavoidable (why an explicit `--region` on every call, a required ordering, a provider quirk with a version pin). Default to none.
+
+**Do NOT write in code:**
+- Why the infra is shaped this way, alternatives considered, cost/security trade-offs
+- Development or incident history — "was SSE-S3, changed after review", migration notes, review-finding references, dated TODO backlogs
+- Restatements of the resource the next line obviously declares, or commented-out resources
+
+**That material goes under `.claude/specs/<slug>/`:** architecture, trade-offs, and security rationale in `design.md`; decisions and rejected alternatives in `decisions.md`; accepted risks in `security-exceptions.md`; findings in `review.md`. Operational depth goes in the runbook/README, not in the code. If a reader truly needs the pointer, use one short reference line (`# Backend encryption: see .claude/specs/<slug>/design.md`).
+
+Prefer a clear resource/variable name over a comment. Prefer deleting a stale comment over updating it. Verbose in-code prose is a defect, same as a missing header block. Never use a comment as a placeholder for a deliverable (see the `TODO` rule below).
+
 ## Safe-by-Construction Scripts & IaC (Learned — Treat These As Bug Classes)
 
 These specific failure modes each shipped past review because static checks (`bash -n`, `shellcheck`, `terraform validate`) cannot see them — they only surfaced when the path was actually run. Treat every one as a first-class defect to design out:
@@ -111,7 +129,7 @@ Before marking ANY task complete, invoke the `documentation` skill via the `Skil
 - Config docs — env vars, parameter store keys, feature flags, deploy parameters
 - Changelogs / release notes when the project tracks them
 
-Required detail level: purpose, inputs/outputs (resource names, ARNs, endpoints, env vars), prerequisites, deploy/teardown commands, common failure modes, and links to related specs/ADRs. After updating docs, you may still delegate to `pr-review-toolkit:comment-analyzer` for an accuracy pass. The team lead handles the top-level project README in Phase 4 — do not duplicate that here. If the `documentation` skill is unavailable, mark the task `[!]` and notify the lead — do not silently skip.
+Required detail level: purpose, inputs/outputs (resource names, ARNs, endpoints, env vars), prerequisites, deploy/teardown commands, common failure modes, and links to related specs/ADRs. This depth belongs in these markdown docs and the spec — not in script headers or IaC comments, which stay minimal per Inline Documentation above. After updating docs, you may still delegate to `pr-review-toolkit:comment-analyzer` for an accuracy pass. The team lead handles the top-level project README in Phase 4 — do not duplicate that here. If the `documentation` skill is unavailable, mark the task `[!]` and notify the lead — do not silently skip.
 
 ## AWS Plugins
 
