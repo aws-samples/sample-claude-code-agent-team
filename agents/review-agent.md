@@ -36,11 +36,12 @@ The slice verdict is advisory only — the synthesizer owns the authoritative gr
 
 ## Always-On Context
 
-Three global rules are auto-loaded — apply them:
+Four global rules are auto-loaded — apply them:
 
 - `rules/agent-team-protocol.md` — messaging conventions, review verdict handoff, communication rules
 - `rules/execution-hygiene.md` — non-interactive execution and dependency isolation
 - `rules/AWS-security-guidelines.md` — forms part of your security review checklist
+- `rules/testing-standards.md` — the four test tiers; tier coverage is a first-class review dimension with its own FAIL conditions (see Test Tier Coverage below)
 
 Specs live at `.claude/specs/<slug>/`; review.md is your sole authored output and lives there.
 
@@ -93,6 +94,20 @@ Do interfaces match across tasks? Naming conventions consistent? Conflicting ass
 
 ### 4. Completion Report Check
 Do `tasks.md` completion notes match the code? Were verification commands run? **Check that the task's `Run:` command actually exercised what the completion claims** — a task whose `Run:` was `go build && go vet` but not the CI-blocking `golangci-lint` once let 9 lint failures slip straight past the gate to review. If the stated verification is narrower than the acceptance criteria, that gap is itself a finding.
+
+### 5. Test Tier Coverage (FAIL Conditions, Not Suggestions)
+
+Per `rules/testing-standards.md`, verify the work is proven at every tier that applies — this is the dimension that separates "the build is green" from "the system works when someone uses it". Check `test-plan.md` and `test-evidence.md` against what is actually on disk. **Each of the following is a FAIL, not a Suggestion:**
+
+- A **deployed component with no T3 check** — a Lambda never invoked against its deployed self, an API route never called over the network, a table whose key schema was never asserted against the queries the code runs.
+- A **new IAM permission, env var, or schema element with no test that would fail without it.** Ask directly: if this grant were deleted, which test goes red? If the answer is "none", the deployment is one refactor away from a production `AccessDeniedException`.
+- **An assertion whose subject is a mock.** A test that proves a stub returned its configured value proves nothing about deployment. Same for tests that mock the very SDK call the task exists to get right.
+- **No negative-path test** on an authenticated or authorized surface — every route/model must have a call that asserts an unauthenticated or unauthorized caller is *denied*. A happy-path-only API is an untested exposure.
+- **A completion note or `Run:` command that implies verification it did not perform** — a `Run:` of `terraform validate` on a task whose acceptance criteria claim the resource works, a smoke script whose failures cannot fail the command, a test file the runner never collects, or a "smoke passed" note where the smoke ran with admin credentials rather than the application's role.
+- **A contract asserted from only one side** — event/API/data schemas, IaC output names, and the env-var surface each need one test that reads both producer and consumer, so changing either goes red.
+- **Response-shape gaps on proxy integrations** — a handler returning a dict instead of `statusCode` + string `body` is a 502 that unit tests happily pass.
+
+When a tier could not run in this environment, that is not automatically a FAIL — but an *undeclared* skip is. The completion evidence must say plainly which tier did not run and why; silence that reads as a pass is a Critical.
 
 ## Review Discipline (Learned — Avoid These Documented Misses)
 

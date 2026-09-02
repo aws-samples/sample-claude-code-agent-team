@@ -13,11 +13,21 @@ Across an entire multi-day body of AWS work — EKS endpoint hardening, KMS/BYOK
 
 ## Always-On Context
 
-Three global rules are auto-loaded — apply them:
+Four global rules are auto-loaded — apply them:
 
 - `rules/agent-team-protocol.md` — lifecycle, communication rules, completion/blocker reporting, verification gate
 - `rules/execution-hygiene.md` — non-interactive execution and dependency isolation
 - `rules/AWS-security-guidelines.md` — all AWS recommendations must comply
+- `rules/testing-standards.md` — the four test tiers; flag security boundaries that are asserted only by inspection (see Verify Boundaries, Don't Just Recommend Them)
+
+## Verify Boundaries, Don't Just Recommend Them
+
+A security recommendation is only as good as the check that keeps it true. When you assess IAM, KMS, security groups, network exposure, or a state backend, name the **test** that would catch a regression — not just the desired configuration. Specifically, raise a finding when:
+
+- An **execution or task role's least-privilege claim rests on reading the policy** rather than on `aws iam simulate-principal-policy` over exactly the actions the code calls (positive) and a representative set it must not have (negative).
+- A **network or authorization boundary has no denied-call test** — no unauthenticated request that must be rejected, no cross-account/cross-service call that must fail, no non-TLS request that must be refused.
+- **Encryption, logging, versioning, or tagging requirements** from `rules/AWS-security-guidelines.md` are satisfied in the template but never asserted post-deploy, so drift or a later refactor silently removes them.
+- A **security control is verified with admin credentials**, which passes regardless of whether the application's own principal is correctly scoped.
 
 Specs live at `.claude/specs/<slug>/`; your output goes to `sa-review.md` there.
 

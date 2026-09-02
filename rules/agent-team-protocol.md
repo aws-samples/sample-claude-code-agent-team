@@ -4,6 +4,10 @@ Shared protocol for all agent team teammates. A **team lead** coordinates; all o
 
 **The lead is a role, not a fixed agent.** `fullstack-agent` does the planning (spec, design, tasks) and then hands the lead role to the **main agent**, which spawns the pool, owns the shared task store, and drives the build-review loop. So the agent that spawned you and messages you *is* the lead — reply to it, not to a remembered `fullstack-agent` instance. Do not expect a separate `fullstack` teammate to be alive during the build; if you need a planning decision, ask the lead that dispatched you.
 
+## Companion Always-On Rules
+
+`execution-hygiene.md`, `AWS-security-guidelines.md`, and `testing-standards.md` load alongside this file for every teammate. `testing-standards.md` is the one this protocol leans on most directly: it defines the four test tiers (T1 unit → T2 integration/contract → T3 deployed-resource verification → T4 end-to-end journey) that the Verification Gate below and the review gate both enforce.
+
 ## Teammate Lifecycle
 
 1. Receive delegation via `SendMessage` from the team lead with spec path and task assignments
@@ -34,12 +38,14 @@ Mark `[!]` in `tasks.md` with specific blocker details. `SendMessage` to team le
 ## Verification Gate (All Teammates)
 
 Before marking ANY task complete:
-1. Run the verification command specified in the task (the `Run:` command)
-2. Confirm interface/output contracts match the task spec exactly
+1. Run the verification command specified in the task (the `Run:` command) — and confirm it actually exercised the **test tier** the task calls for, per `testing-standards.md`. A build, a lint, or a `terraform validate` is not a test gate; a deploy returning `CREATE_COMPLETE` is not a verification of anything
+2. Confirm interface/output contracts match the task spec exactly — including the ones static checks can't see: IaC output names against the consumers that read them, table key schema against the queries the code runs, and the env-var/config surface in both directions (nothing read-but-unset, nothing set-but-unread)
 3. Confirm you only modified files listed in your task assignment
-4. **Write the verification sentinel** (machine-enforced — see below), then `TaskUpdate -> completed`
+4. Read the **real** success signal — payload contents and `FunctionError` rather than an invoke API 200, `${PIPESTATUS[0]}` rather than a piped tail's exit code
+5. Append the command, exit code, and key assertion output to `.claude/specs/<slug>/test-evidence.md`
+6. **Write the verification sentinel** (machine-enforced — see below), then `TaskUpdate -> completed`
 
-If verification fails and you can't fix it within scope, mark `[!]` with the specific failure.
+If verification fails and you can't fix it within scope, mark `[!]` with the specific failure. If the tier your task needs cannot run in this environment (no cloud credentials, no Docker), say so **explicitly** in the completion note and escalate the outstanding gate — never write a completion whose wording implies a check that did not run.
 
 ## Review Cycle Budget (All Teammates)
 

@@ -19,6 +19,8 @@ Create a spec before any non-trivial work — if it touches multiple files, invo
   review.md        # per-group review findings per cycle (PASS/FAIL)
   review-e2e.md    # end-to-end review of the integrated deliverable (own cycles, own 3-cycle budget)
   sa-review.md     # sa-agent Well-Architected findings (optional)
+  test-plan.md     # Tier coverage map — which T1/T2/T3/T4 check covers which component and criterion
+  test-evidence.md # Per-tier verification evidence: command, exit code, key assertion output
   decisions.md     # Mid-flight decision log
   requirements.md  # From /brainstorm (optional)
   prd/             # Product requirements docs (optional)
@@ -43,7 +45,7 @@ Spec ref: `spec.md#<section>` — <what this implements>.
 - Prefixed `[coding]`, `[devops]`, or `[sa]` for agent assignment
 - Explicit file paths (no two tasks in same group write to same file)
 - Interface contracts inline if producing/consuming shared interfaces (exact signatures)
-- Verification command included
+- Verification command included, and it runs the **test tier** the task calls for (`testing-standards.md`) — a build/lint/validate command is not a test gate
 - Small enough for one teammate in a single session
 
 ### Task Coordination
@@ -76,9 +78,11 @@ Plan -> **hand the lead role to the main agent** -> Build (per group) -> Review 
 
 **Serverless-specific acceptance criteria**: For Lambda tasks, verify event schema conformance via `get_lambda_event_schemas` from `aws-serverless` plugin. For SAM deployments, verification MUST include `sam_build` + `sam_local_invoke` (local test) before `sam_deploy`. For API Gateway, verify authorization is configured on all routes. For Aurora DSQL tasks, verify schema via `get_schema` and test queries via `readonly_query` from `databases-on-aws` plugin. For Amplify tasks, verify sandbox deployment succeeds before production.
 
-**Completion criteria**: Zero criticals + zero warnings + all tests passing + all tasks `[x]`. Suggestions don't block.
+**Test tiers (see the always-on `testing-standards.md` rule)**: Every deliverable is proven at four tiers — **T1** unit (isolated logic, mocked cloud), **T2** integration/contract (components against each other and against real-shaped dependencies; event, API, data-schema, IaC-output, and config-surface contracts asserted from both sides), **T3** deployed-resource verification (the live deployed resource exercised with the application's own identity — no mocks: Lambda invoked and `FunctionError` read, execution role checked with `iam simulate-principal-policy`, table key schema/GSIs asserted against the queries the code runs, every route called with **and** without a valid credential), **T4** end-to-end journeys (one per `spec.md` acceptance criterion through a real entry point, plus a failure journey). A green `deploy` is not a pass — it proves the control plane accepted your definitions, not that the role, schema, wiring, or auth work. Author `test-plan.md` in Phase 1 mapping tiers to components and criteria; record evidence in `test-evidence.md`. Every new permission, env var, or schema element needs a check that would fail without it. A skipped tier is declared and escalated, never silent.
 
-**Live-validation gate (IaC / deploy / shell tooling)**: Static checks (`terraform validate`, `cfn-lint`, `shellcheck`, `bash -n`, `checkov`, `helm lint`) are necessary but NOT sufficient — they cannot catch runtime/cloud-semantics bugs (wrong build context, a config file clobbering an env var, a missing `--region`, an SSE-S3-not-KMS backend, a wrong-kubeconfig-context deploy). Any group that changes a deploy script, IaC, or CI MUST be exercised by a real `deploy → smoke → teardown` (or the closest executable equivalent) before it is "done". If it cannot run in the current environment, record the affected criteria as author-and-static-validate-only and escalate that the live gate is outstanding — never a PASS that implies it ran.
+**Completion criteria**: Zero criticals + zero warnings + all four tiers passing (or explicitly declared unrunnable and escalated) + all tasks `[x]`. Suggestions don't block.
+
+**Live-validation gate (IaC / deploy / shell tooling) — the T3 gate**: Static checks (`terraform validate`, `cfn-lint`, `shellcheck`, `bash -n`, `checkov`, `helm lint`) are necessary but NOT sufficient — they cannot catch runtime/cloud-semantics bugs (wrong build context, a config file clobbering an env var, a missing `--region`, an SSE-S3-not-KMS backend, a wrong-kubeconfig-context deploy). Any group that changes a deploy script, IaC, or CI MUST be exercised by a real `deploy → smoke → teardown` (or the closest executable equivalent) before it is "done". If it cannot run in the current environment, record the affected criteria as author-and-static-validate-only and escalate that the live gate is outstanding — never a PASS that implies it ran.
 
 **Verify the verifier**: A green gate is not proof the gate is adequate. When a check passes, confirm it actually asserts what it claims (a license-header check that greps one line passed truncated headers; a `verify-codegen` target was itself broken; a task `Run:` of `go build`+`go vet` never ran the CI-blocking linter). When you find a silent-gap class, fix the *check*, not just the instances.
 

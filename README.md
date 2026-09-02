@@ -40,6 +40,8 @@ fullstack-agent (plan + research) → Handoff Package
 4. **Fix** — if a review fails, the lead creates fix tasks scoped to the findings and loops back to build, re-verified by the next cycle of that same review scope
 5. **End-to-end review** — once every group has PASSed, one final review of the *integrated* deliverable (`review-e2e.md`): cross-group seams, end-to-end flows against the spec's acceptance criteria, whole-repo security/IaC posture, and any live-validation gate not yet run against the assembled system
 
+Every step of that loop is gated on the **four test tiers** in `rules/testing-standards.md`: **T1** unit (isolated logic), **T2** integration and contract (components against each other, with every shared schema asserted from both sides), **T3** deployed-resource verification (the live resource exercised with the application's own identity — no mocks), and **T4** end-to-end journeys against the spec's acceptance criteria. The tiers exist because a green deployment proves only that the control plane accepted your resource definitions: it does not prove the Lambda's execution role has the action the handler calls, that the table's key schema matches the queries the code runs, that the authorizer is attached, or that the env vars the code reads were ever wired. `fullstack-agent` plans the tier coverage (`test-plan.md`), `coding-agent` owns T1/T2, `devops-agent` owns T3 post-deploy smoke and the CI wiring, and `review-agent` treats a missing tier — or an assertion aimed at a mock — as a FAIL rather than a suggestion.
+
 The build-review loop is bounded: **3 review cycles per review scope, non-resetting**. Each task group is a scope with its own 3 (`review.md`), and the end-to-end review is a separate scope with its own 3 (`review-e2e.md`) — the counts are independent and never pooled, so an unused group cycle can't fund the end-to-end pass and the end-to-end pass is not a fourth cycle for a group that already failed 3 times. A cycle is spent when a synthesizer is *spawned* (replacements and retries after an interruption included), cycle 3 is **terminal**, and a cycle-3 FAIL reports that scope — the group, or the whole deliverable — blocked for your decision instead of starting a fourth round.
 
 Pool sizes are ceilings, not quotas — the lead sizes each pool to the parallel width of the task graph (tiny jobs spawn 1 each). Agents coordinate through shared tasks (`TaskCreate`/`TaskUpdate`/`TaskList`) and direct messaging (`SendMessage`); the lead spawns teammates as named background `Agent` instances in the session's implicit team, which is cleaned up automatically when the session ends.
@@ -170,6 +172,70 @@ No hook-path edits are needed here: the bundled `settings.json` already resolves
 
 5. Start Claude Code with `claude`.
 
+## Common Usage Prompts
+
+The usual entry point is `/brainstorm`, which turns a rough idea into requirements — and, if you want, into the rest of the spec. From there you hand the work to `fullstack-agent`, which plans and then returns a Handoff Package so the main agent can drive the build-review loop.
+
+**1a. Brainstorm requirements only.** Stop after `requirements.md` — useful when you want to sit with the requirements, share them, or refine them before any design work:
+
+```text
+/brainstorm a small internal dashboard that tracks service deployment health, owners, and stale alarms
+```
+
+Answer the clarifying questions, confirm the requirements document, and give it a kebab-case slug (e.g. `deployment-health`). When it offers to scaffold the full spec structure, decline — you'll get `.claude/specs/deployment-health/requirements.md` and nothing else.
+
+**1b. Brainstorm straight through to all spec artifacts.** Accept the same offer instead, or say so up front:
+
+```text
+/brainstorm a small internal dashboard that tracks service deployment health, owners, and stale alarms — after we settle the requirements, scaffold the full spec structure (spec.md, design.md, tasks.md) too
+```
+
+This produces the complete `.claude/specs/<slug>/` set: `requirements.md`, `spec.md`, `design.md`, and `tasks.md`.
+
+**2. Hand the work to `fullstack-agent`.** After 1a — it fills the gap between requirements and a task plan:
+
+```text
+Use the fullstack-agent to plan .claude/specs/deployment-health/ from requirements.md: write spec.md, design.md, and a wide, file-disjoint tasks.md, then return the Handoff Package. Don't spawn teammates or edit code yourself.
+```
+
+After 1b — the spec artifacts already exist, so it validates and re-plans rather than starting from scratch:
+
+```text
+Use the fullstack-agent to review the existing spec.md, design.md, and tasks.md in .claude/specs/deployment-health/, fix any gaps or ordering problems, size the task groups to the parallel width of the graph, and return the Handoff Package.
+```
+
+**3. Drive the build.** `fullstack-agent` always stops after planning and hands the lead role back, so tell the main agent to take it:
+
+```text
+Assume the fullstack-agent lead role from that Handoff Package. Create the tasks, spawn the coding and devops pools sized to group 1, and run the build-review loop group by group. Report each group's verdict before starting the next.
+```
+
+**4. Run a focused review** (ad hoc, outside the loop's own review wave):
+
+```text
+Use review-agent to review the changes against .claude/specs/deployment-health/. Partition the changed files into disjoint slices across up to 4 review-agent instances with one synthesizer owning review.md and the single verdict. Return Critical, Warning, Suggestion, Tests, and Verdict.
+```
+
+**5. Request architecture advice:**
+
+```text
+Use sa-agent to review .claude/specs/deployment-health/design.md for reliability, operational risk, cost, and security against the Well-Architected pillars. Write findings to sa-review.md.
+```
+
+**6. Audit your configuration** after a new model release:
+
+```text
+/optimize-my-claude
+```
+
+Scope the audit to one area:
+
+```text
+/optimize-my-claude agents
+/optimize-my-claude hooks
+/optimize-my-claude settings
+```
+
 ## Repository Structure
 
 ```
@@ -183,7 +249,8 @@ No hook-path edits are needed here: the bundled `settings.json` already resolves
 ├── rules/                      # Global behavioral rules for all agents (auto-loaded every session)
 │   ├── AWS-security-guidelines.md # AWS security best practices and production safeguards
 │   ├── agent-team-protocol.md  # Shared teammate lifecycle and communication protocol
-│   └── execution-hygiene.md    # Non-interactive execution and dependency isolation
+│   ├── execution-hygiene.md    # Non-interactive execution and dependency isolation
+│   └── testing-standards.md    # Four test tiers: unit → integration/contract → deployed-resource → end-to-end
 ├── skills/                     # Domain-specific knowledge files (invoked on demand)
 │   ├── spec-workflow/          # Spec-driven development loop with parallel task groups
 │   ├── concurrent-cached-fetch/ # Concurrent + disk-cached bulk external fetching
@@ -218,6 +285,7 @@ No hook-path edits are needed here: the bundled `settings.json` already resolves
 |------|---------|
 | `AWS-security-guidelines.md` | Enforces AWS security best practices including least-privilege access, production safeguards, and credential handling |
 | `agent-team-protocol.md` | Shared teammate lifecycle — claiming tasks, communication patterns, verification gates (machine-enforced via `hooks/`; see [Hooks](#hooks)), and blocker reporting. Loaded as a rule (not a skill) so every spawned teammate inherits it without invoking `Skill` |
+| `testing-standards.md` | The four test tiers every deliverable must pass — **T1** unit, **T2** integration/contract, **T3** deployed-resource verification, **T4** end-to-end journey — plus the failure taxonomy they exist to catch (missing execution-role permission, table key schema that doesn't match the code's queries, unattached authorizer or API key, env var never wired in IaC, resource policy missing, consumer that never receives the event). Encodes that a green `deploy` is not a pass, that assertions never target mocks, that every new permission/env var/schema element needs a check that would fail without it, and that a skipped tier is declared rather than silent. Loaded as a rule so the gate applies to every session and every agent |
 | `execution-hygiene.md` | Non-interactive execution (`-y`/`--yes`/`--no-input`, disabled pagers, no TTY assumptions) and per-language dependency isolation (venvs, `node_modules`, cargo, go mod) with version pinning and lock files. Loaded as a rule so every session — team or solo — inherits it |
 
 ## Skills
