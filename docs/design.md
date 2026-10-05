@@ -4,10 +4,10 @@ This document describes the architecture of the Claude Code multi-agent developm
 
 ## System Overview
 
-The system runs a spec-driven build-review loop over specialized teammates. `fullstack-agent` owns the planning phase, then hands the **lead role** to the main agent, which spawns the pool, owns the shared task store, and drives the loop — a subagent cannot spawn teammates and coordinates them unreliably across the nesting boundary. Agents communicate via shared tasks and direct messaging within a single Claude Code session.
+The system runs a spec-driven build-review loop over specialized teammates. The main agent assumes the **`fullstack-agent` lead role**: it plans, emits a Handoff Package, then spawns the pool, owns the shared task store, and drives the loop — the role runs in the main agent because a subagent cannot spawn its own subagents. Agents communicate via shared tasks and direct messaging within a single Claude Code session.
 
 ```
-User -> fullstack-agent (plan) -> handoff -> main agent as lead -> [coding-agent, devops-agent] (build in parallel) -> review-agent (verify) -> main agent (next group or fix)
+User -> main agent as fullstack-agent (plan) -> Handoff Package -> same main agent as lead -> [coding-agent, devops-agent] (build in parallel) -> review-agent or review-lite-agent (verify, tier chosen per scope) -> main agent (next group or fix)
 ```
 
 ## Agent Roles
@@ -18,6 +18,7 @@ User -> fullstack-agent (plan) -> handoff -> main agent as lead -> [coding-agent
 | coding-agent | Application code and tests | sonnet | Source code, test files |
 | devops-agent | Infrastructure, CI/CD, containers, docs | sonnet | IaC files, CI configs, READMEs |
 | review-agent | Code review and quality verification | opus | review.md (per group), review-e2e.md (end-to-end) only |
+| review-lite-agent | Lighter review for mechanical / docs-only scopes and narrow cycle-2/3 fix checks | opus | same files as review-agent |
 | sa-agent | Well-Architected reviews (on-demand) | opus | sa-review.md |
 
 ## Coordination Model

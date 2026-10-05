@@ -8,14 +8,17 @@ A sample configuration for multi-agent development workflows using [Claude Code]
 
 ![Architecture Diagram](docs/architecture-diagram.png)
 
-This repo provides a sample `.claude` configuration with four core agents that work together:
+This repo provides a sample `.claude` configuration with five core agents that work together:
 
 | Agent | Role | Model | Effort |
 |-------|------|-------|--------|
-| **fullstack-agent** | Planning lead — researches, designs specs, creates plans, then hands the lead role to the main agent | opus | high |
+| **fullstack-agent** | Lead role, assumed by the main agent — researches, designs specs, creates plans, then drives the build-review loop | opus¹ | high¹ |
 | **coding-agent** | Implements features and writes tests from specs | sonnet | high |
 | **devops-agent** | Infrastructure, CI/CD, containers, and documentation | sonnet | xhigh |
 | **review-agent** | Reviews implementations for correctness, security, and quality | opus | xhigh |
+| **review-lite-agent** | Lighter reviewer for mechanical / docs-only scopes and narrow cycle-2/3 fix verification — same authority and output contract as `review-agent`, fast path only | opus | medium |
+
+¹ From `fullstack-agent`'s frontmatter, which applies only if it is spawned as a subagent. When the main agent assumes the role (the normal case), the session's own model and effort level apply — set them with `/model` and `/effort`.
 
 Additional on-demand agents:
 
@@ -26,17 +29,18 @@ Additional on-demand agents:
 ## How It Works
 
 ```
-fullstack-agent (plan + research) → Handoff Package
-   → main agent assumes the lead role and drives the build
+main agent as fullstack-agent (plan + research) → Handoff Package
+   → same main agent, still in the lead role, drives the build
       → coding-agent ×N + devops-agent ×N (build in parallel, self-claiming from a shared queue)
       → review-agent ×N (analysts review slices in parallel; 1 synthesizer owns the verdict)
+        or review-lite-agent ×1 (mechanical / docs-only scopes, narrow fix re-checks)
       → main agent (reads the synthesizer's single verdict → next group or fix)
 ```
 
-1. **Plan** — `fullstack-agent` researches the problem, writes a spec (`spec.md`, `design.md`), and creates a **wide, file-disjoint** task plan (`tasks.md`) sized so a pool of same-role agents can each claim a task at once
-1a. **Hand off** — `fullstack-agent` stops there and returns a **Handoff Package** (spawn plan, `TaskCreate` payloads, group order, open risks) asking the **main agent** to assume the lead role. A subagent either cannot spawn teammates at all (the harness allows one nesting level) or coordinates them unreliably across that boundary, so the main agent drives the pool from the top of the session. The lead is a *role* — teammates message whoever holds it
-2. **Build** — the lead-role holder (the main agent) spawns parallel worker pools (up to **6 `coding`**, **2 `devops`**, **4 `review`**) as named background `Agent` teammates in the session's implicit team; instances self-claim unclaimed, unblocked tasks from the shared queue and drain it concurrently
-3. **Review** — the `review-agent` pool reviews in parallel: analysts each review a disjoint slice and message findings to one **synthesizer**, who merges everything into a single `review.md` and emits the group verdict (exactly one `review.md` and one PASS/FAIL per cycle; a lone reviewer handles small, cohesive groups)
+1. **Plan** — the main agent assumes the role of `fullstack-agent`, researches the problem, writes a spec (`spec.md`, `design.md`), and creates a **wide, file-disjoint** task plan (`tasks.md`) sized so a pool of same-role agents can each claim a task at once
+1a. **Hand off** — planning stops there with a **Handoff Package** (spawn plan, `TaskCreate` payloads, group order, open risks) that the main agent then executes as lead. The role runs in the main agent rather than as a subagent because a subagent cannot spawn its own subagents (the harness allows one nesting level), so only the top of the session can drive the pool. The lead is a *role* — teammates message whoever holds it
+2. **Build** — the main agent, in the lead role, spawns parallel worker pools (up to **6 `coding`**, **2 `devops`**, **4 `review`**) as named background `Agent` teammates in the session's implicit team; instances self-claim unclaimed, unblocked tasks from the shared queue and drain it concurrently
+3. **Review** — sized to risk: the lead names a tier per scope. Mechanical or docs-only scopes (and narrow cycle-2/3 fix re-checks) go to a single `review-lite-agent`; anything touching IAM, auth, exposure, data paths, resource-creating IaC, deploy/CI or new logic goes to `review-agent`. The `review-agent` pool reviews in parallel: analysts each review a disjoint slice and message findings to one **synthesizer**, who merges everything into a single `review.md` and emits the group verdict (exactly one `review.md` and one PASS/FAIL per cycle; a lone reviewer handles small, cohesive groups)
 4. **Fix** — if a review fails, the lead creates fix tasks scoped to the findings and loops back to build, re-verified by the next cycle of that same review scope
 5. **End-to-end review** — once every group has PASSed, one final review of the *integrated* deliverable (`review-e2e.md`): cross-group seams, end-to-end flows against the spec's acceptance criteria, whole-repo security/IaC posture, and any live-validation gate not yet run against the assembled system
 
@@ -70,7 +74,6 @@ mkdir -p ~/.claude
 cp -r agents/ rules/ skills/ hooks/ ~/.claude/
 chmod +x ~/.claude/hooks/*.py
 cp settings.json ~/.claude/settings.json
-cp .mcp.json ~/.claude/.mcp.json
 
 # The bundled settings.json wires hooks via $CLAUDE_PROJECT_DIR. When installing
 # globally, rewrite the hook commands to $HOME/.claude/hooks/ — see
@@ -90,7 +93,7 @@ chmod +x ~/.claude/hooks/*.py
 # Then manually merge into your existing files:
 # - settings.json: merge the "env", "enabledPlugins", and "hooks" keys (rewrite
 #   hook paths from $CLAUDE_PROJECT_DIR to $HOME/.claude/hooks/ — see below)
-# - .mcp.json: ships empty (plugins provide MCP capability) — nothing to merge unless you add your own servers
+# No .mcp.json ships — plugins provide the MCP capability
 ```
 
 **Hook path resolution.** The bundled `settings.json` wires the three enforcement hooks with `python3 "$CLAUDE_PROJECT_DIR/hooks/..."` so this repo can ship and run them without leaving the project. When you install hooks under `~/.claude/hooks/` (the natural location for a global setup), edit the `hooks` block in your merged `settings.json` to use `$HOME/.claude/hooks/...` instead. Either form works — the hooks themselves resolve `~/.claude/logs/...` paths via `$HOME` regardless of where the scripts live.
@@ -104,24 +107,26 @@ mkdir -p .claude
 cp -r agents/ rules/ skills/ commands/ hooks/ .claude/
 chmod +x .claude/hooks/*.py
 cp settings.json .claude/settings.json
-cp .mcp.json .claude/.mcp.json
 ```
 
 No hook-path edits are needed here: the bundled `settings.json` already resolves hooks via `$CLAUDE_PROJECT_DIR`, which Claude Code points at the project root. Project settings layer on top of your global config and take precedence for that project (see [Project-Local Settings](#project-local-settings-optional) for the full precedence order). Commit `.claude/` to share the setup with your team, or `.gitignore` it to keep it personal.
 
-3. Enable the agent teams experimental feature. The bundled `settings.json` already sets this, so Option A/C installs are covered; if you merged manually (Option B), ensure your `settings.json` carries:
+3. Enable the agent teams experimental feature and the task tools. The bundled `settings.json` already sets both, so Option A/C installs are covered; if you merged manually (Option B), ensure your `settings.json` carries:
 
 ```json
 {
   "env": {
-    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
+    "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"
   }
 }
 ```
 
+   `CLAUDE_CODE_ENABLE_TODO_TOOLS` is load-bearing on current models: on Opus 5.5 / Sonnet 5.5 Claude Code withholds `TaskCreate` / `TaskUpdate` / `TaskList` / `TaskGet` unless it is set. Without them the shared task queue doesn't exist, and the `TaskCreated` / `TaskCompleted` hooks never fire — silently, with no error. If `TaskCreated` events stop appearing in `~/.claude/logs/team-hooks.jsonl` while teams are running, check this first.
+
 4. Install required plugins.
 
-   Plugins live in two marketplaces, both declared by the bundled `settings.json` via `enabledPlugins` (15 enabled) and `extraKnownMarketplaces`. The AWS marketplace registers automatically on next session start, but the **official Claude marketplace** must be registered explicitly — `extraKnownMarketplaces` only carries non-default sources.
+   All 16 plugins enabled by the bundled `settings.json` (`enabledPlugins`) come from the **official Claude marketplace**, including the AWS plugins (`deploy-on-aws`, `aws-amplify`, `aws-serverless`, `databases-on-aws`). Those four are also published in the AWS Labs marketplace (`awslabs/agent-plugins`); enable each from **one** marketplace only — the same plugin enabled from both loads twice, with colliding skill and MCP names.
 
    **a) Register the official Claude marketplace** (one-time, host-wide):
 
@@ -129,52 +134,32 @@ No hook-path edits are needed here: the bundled `settings.json` already resolves
    claude plugin marketplace add anthropics/claude-plugins-official
    ```
 
-   Then verify both are listed (`claude-plugins-official`, `agent-plugins-for-aws`):
+   Then verify it is listed (`claude-plugins-official`):
 
    ```bash
    claude plugin marketplace list
    ```
 
-   **b) Install + enable plugins.** With the bundled `settings.json` in place, restart Claude Code (`claude`). On session start, it reads `enabledPlugins`, fetches each plugin from its declared marketplace, installs it under `~/.claude/plugins/cache/`, and enables it — the first start can take ~30s while plugins download. Alternatively, browse and toggle plugins interactively with `claude /plugins`, or install one directly: `claude plugin install deploy-on-aws@agent-plugins-for-aws`.
+   **b) Install + enable plugins.** With the bundled `settings.json` in place, restart Claude Code (`claude`). On session start, it reads `enabledPlugins`, fetches each plugin from its declared marketplace, installs it under `~/.claude/plugins/cache/`, and enables it — the first start can take ~30s while plugins download. Alternatively, browse and toggle plugins interactively with `claude /plugins`, or install one directly: `claude plugin install deploy-on-aws@claude-plugins-official`.
 
-   **c) Verify.** From inside Claude Code, run `/plugins` and confirm the 15 enabled plugins listed above show as **enabled**:
+   **c) Verify.** From inside Claude Code, run `/plugins` and confirm the 16 enabled plugins listed above show as **enabled**:
 
    | Marketplace | Plugins |
    |-------------|---------|
-   | `claude-plugins-official` | `context7`, `superpowers`, `code-simplifier`, `commit-commands`, `feature-dev`, `frontend-design`, `pr-review-toolkit`, `security-guidance`, `aws-core`, `aws-agents`, `aws-data-analytics` |
-   | `agent-plugins-for-aws` | `deploy-on-aws`, `aws-amplify`, `aws-serverless`, `databases-on-aws` |
+   | `claude-plugins-official` | `context7`, `superpowers`, `code-simplifier`, `commit-commands`, `feature-dev`, `frontend-design`, `pr-review-toolkit`, `security-guidance`, `playwright`, `aws-core`, `aws-agents`, `aws-data-analytics`, `deploy-on-aws`, `aws-amplify`, `aws-serverless`, `databases-on-aws` |
 
-   **Option B (merging into existing config):** make sure your merged `settings.json` includes **both** the full `enabledPlugins` block and the `extraKnownMarketplaces.agent-plugins-for-aws` block — without the marketplace definition, Claude Code cannot resolve the four AWS plugins (`@agent-plugins-for-aws`-suffixed names) even after the official marketplace is registered. Reference snippet:
-
-   ```json
-   {
-     "enabledPlugins": {
-       "deploy-on-aws@agent-plugins-for-aws": true,
-       "aws-amplify@agent-plugins-for-aws": true,
-       "aws-serverless@agent-plugins-for-aws": true,
-       "databases-on-aws@agent-plugins-for-aws": true
-     },
-     "extraKnownMarketplaces": {
-       "agent-plugins-for-aws": {
-         "source": {
-           "source": "github",
-           "repo": "awslabs/agent-plugins"
-         }
-       }
-     }
-   }
-   ```
+   **Option B (merging into existing config):** merge the full `enabledPlugins` block. If your existing config already enables any of the four AWS plugins as `@agent-plugins-for-aws`, keep that copy and drop the `@claude-plugins-official` entry for it (or vice versa) — never both.
 
    **Troubleshooting**:
-   - *`marketplace add` fails with a clone error*: the repos are public, but `git` must be installed and reachable (configure your proxy first if behind one).
-   - *Plugins in `enabledPlugins` show as missing in `/plugins`*: their marketplace isn't registered. Re-run `claude plugin marketplace list`; add `anthropics/claude-plugins-official` if absent (the AWS marketplace re-registers automatically from `settings.json`).
+   - *`marketplace add` fails with a clone error*: the repo is public, but `git` must be installed and reachable (configure your proxy first if behind one).
+   - *Plugins in `enabledPlugins` show as missing in `/plugins`*: their marketplace isn't registered. Re-run `claude plugin marketplace list`; add `anthropics/claude-plugins-official` if absent.
    - *Plugin loaded but its skills/agents are absent*: restart your session — plugin contributions are wired at session start, not hot-reloaded.
 
 5. Start Claude Code with `claude`.
 
 ## Common Usage Prompts
 
-The usual entry point is `/brainstorm`, which turns a rough idea into requirements — and, if you want, into the rest of the spec. From there you hand the work to `fullstack-agent`, which plans and then returns a Handoff Package so the main agent can drive the build-review loop.
+The usual entry point is `/brainstorm`, which turns a rough idea into requirements — and, if you want, into the rest of the spec. From there the main agent assumes the role of `fullstack-agent` (a subagent cannot spawn its own subagents, so planning and leading both run in the main agent), plans, produces a Handoff Package, and then drives the build-review loop from it.
 
 **1a. Brainstorm requirements only.** Stop after `requirements.md` — useful when you want to sit with the requirements, share them, or refine them before any design work:
 
@@ -192,19 +177,19 @@ Answer the clarifying questions, confirm the requirements document, and give it 
 
 This produces the complete `.claude/specs/<slug>/` set: `requirements.md`, `spec.md`, `design.md`, and `tasks.md`.
 
-**2. Hand the work to `fullstack-agent`.** After 1a — it fills the gap between requirements and a task plan:
+**2. Have the main agent assume the role of `fullstack-agent`.** After 1a — it fills the gap between requirements and a task plan:
 
 ```text
-Use the fullstack-agent to plan .claude/specs/deployment-health/ from requirements.md: write spec.md, design.md, and a wide, file-disjoint tasks.md, then return the Handoff Package. Don't spawn teammates or edit code yourself.
+Assume the role of fullstack-agent to plan .claude/specs/deployment-health/ from requirements.md: write spec.md, design.md, and a wide, file-disjoint tasks.md, then return the Handoff Package. Don't spawn teammates or edit code yet.
 ```
 
 After 1b — the spec artifacts already exist, so it validates and re-plans rather than starting from scratch:
 
 ```text
-Use the fullstack-agent to review the existing spec.md, design.md, and tasks.md in .claude/specs/deployment-health/, fix any gaps or ordering problems, size the task groups to the parallel width of the graph, and return the Handoff Package.
+Assume the role of fullstack-agent to review the existing spec.md, design.md, and tasks.md in .claude/specs/deployment-health/, fix any gaps or ordering problems, size the task groups to the parallel width of the graph, and return the Handoff Package.
 ```
 
-**3. Drive the build.** `fullstack-agent` always stops after planning and hands the lead role back, so tell the main agent to take it:
+**3. Drive the build.** Planning always stops at the Handoff Package, so tell the main agent to continue as lead:
 
 ```text
 Assume the fullstack-agent lead role from that Handoff Package. Create the tasks, spawn the coding and devops pools sized to group 1, and run the build-review loop group by group. Report each group's verdict before starting the next.
@@ -244,8 +229,8 @@ Scope the audit to one area:
 │   ├── coding-agent.md         # Implements features and tests
 │   ├── devops-agent.md         # Infrastructure, CI/CD, containers, docs
 │   ├── review-agent.md         # Code review and quality verification
+│   ├── review-lite-agent.md    # Lighter reviewer — mechanical/docs-only scopes, narrow fix re-checks
 │   └── sa-agent.md             # AWS Solutions Architect — Well-Architected reviews
-├── .mcp.json                   # Standalone MCP server configs (empty — plugins provide MCP capability)
 ├── rules/                      # Global behavioral rules for all agents (auto-loaded every session)
 │   ├── AWS-security-guidelines.md # AWS security best practices and production safeguards
 │   ├── agent-team-protocol.md  # Shared teammate lifecycle and communication protocol
@@ -256,6 +241,8 @@ Scope the audit to one area:
 │   ├── concurrent-cached-fetch/ # Concurrent + disk-cached bulk external fetching
 │   ├── documentation/          # Technical writing patterns
 │   └── git-workflow/           # Git operations and conventions
+├── docs/
+│   └── specs/templates/        # Reusable spec templates
 ├── commands/                   # Optional slash commands (see Optional Commands section)
 │   ├── brainstorm.md           # `/brainstorm` — structured new-project ideation -> requirements.md
 │   └── optimize-my-claude.md   # `/optimize-my-claude` — audit and tune ~/.claude after model releases
@@ -269,7 +256,7 @@ Scope the audit to one area:
 
 ## Key Concepts
 
-**Agents** define who does what. Each is a markdown file with YAML frontmatter (name, description, model, optional `effort`) and a system prompt (role, constraints, workflow). The team lead (`fullstack-agent`) spawns and coordinates teammates. The optional `effort` field tunes reasoning depth.
+**Agents** define who does what. Each is a markdown file with YAML frontmatter (name, description, model, optional `effort`) and a system prompt (role, constraints, workflow). The main agent, acting in the `fullstack-agent` lead role, spawns and coordinates teammates. The optional `effort` field tunes reasoning depth.
 
 **Rules** are global behavioral constraints applied to all agents — like AWS security guidelines and production safeguards honored on every interaction (see [Rules](#rules)).
 
@@ -385,7 +372,8 @@ This configuration enables the following Claude Code plugins via `settings.json`
 | pr-review-toolkit | Comprehensive PR review with specialized agents |
 | commit-commands | Git commit, push, and PR creation (GitHub via the `gh` CLI) |
 | code-simplifier | Code clarity and maintainability refinement. Ships a **subagent**, not a skill — dispatch it with the `Agent` tool (`code-simplifier:code-simplifier`) |
-| frontend-design | Production-grade frontend interface design |
+| frontend-design | Production-grade frontend interface design — `coding-agent` invokes it **before** writing or restyling UI |
+| playwright | Browser automation MCP (`browser_navigate`, `browser_snapshot`, `browser_take_screenshot`, …) — `coding-agent` screenshots and critiques what it built, `devops-agent` debugs T4 browser journeys in CI. Dev server or dev/ephemeral stack only; an interactive session is not T4 coverage |
 | security-guidance | Security best practices — container hardening, secrets handling, and least-privilege guidance |
 | deploy-on-aws | AWS deployment — codebase analysis, service recommendation, cost estimation, IaC generation. Provides `awsiac` (CloudFormation/CDK validation), `awspricing` (cost reports), and an architecture-diagram skill |
 | aws-amplify | AWS Amplify Gen 2 — full-stack app deployment, auth, data models, storage, GraphQL APIs, sandbox/production environments |
@@ -399,7 +387,7 @@ This configuration enables the following Claude Code plugins via `settings.json`
 
 Two on-demand Claude Code modes pair well with this agent-team setup. Both are optional and used per-task — not configured in this repo.
 
-- **`/fast`** — toggles faster Opus output without switching to a smaller model (available on Opus 5/4.8/4.7). Useful for interactive work (live debugging, tight edit-test loops) where latency matters more than token economy. Toggle it at session start rather than mid-conversation. It doesn't change an agent's model — that stays in each agent's `model` frontmatter. **First-party Anthropic API only:** the CLI gates fast mode on backend identity, not model, so on an Amazon Bedrock, Google Vertex, or Microsoft Foundry route it refuses with *"Fast mode is only available when using the Anthropic API directly"* — the underlying beta (`speed: "fast"`) is not offered on those platforms, and no model choice works around it.
+- **`/fast`** — toggles faster Opus output without switching to a smaller model (available on Opus 5.5/5/4.8). Useful for interactive work (live debugging, tight edit-test loops) where latency matters more than token economy. Toggle it at session start rather than mid-conversation. It doesn't change an agent's model — that stays in each agent's `model` frontmatter. **First-party Anthropic API only:** the CLI gates fast mode on backend identity, not model, so on an Amazon Bedrock, Google Vertex, or Microsoft Foundry route it refuses with *"Fast mode is only available when using the Anthropic API directly"* — the underlying beta (`speed: "fast"`) is not offered on those platforms, and no model choice works around it.
 - **Workflows / `ultracode`** — multi-agent orchestration that fans a task out across many subagents (parallel audits, large migrations, broad multi-file sweeps, adversarial review). Opt in by including the word **workflow** in a request, monitor progress with `/workflows`, or turn on **ultracode** for a standing workflow-per-task default. A heavier, broader-coverage complement to the lead → teammates → review loop; reach for it when a task genuinely needs the breadth, and stay with the standard team loop otherwise.
 
 ## Project-Local Settings (Optional)
@@ -440,7 +428,7 @@ JSON
 Notes:
 - **Scope to least privilege.** Each entry is a tool Claude Code may then run without asking. A bare name like `"Bash"` or `"Edit"` approves *every* use; prefer scoped forms — `"Bash(npm test:*)"`, `"WebFetch(domain:...)"` — for anything with side effects, and grant only what you're comfortable auto-approving.
 - Same shape as the repo's own [`.claude/settings.local.json`](.claude/settings.local.json), which ships with an empty `allow` list.
-- The file can also carry personal `env` or `model` overrides — e.g. `"model": "opus"`, or on Amazon Bedrock the inference-profile IDs (`"model": "us.anthropic.claude-opus-5"` plus `ANTHROPIC_DEFAULT_OPUS_MODEL` / `ANTHROPIC_DEFAULT_SONNET_MODEL` / `ANTHROPIC_DEFAULT_HAIKU_MODEL` entries in `env`). Note that `ANTHROPIC_DEFAULT_MODEL` — without a tier — is **not** a recognized variable and is silently ignored; the main-loop override is `ANTHROPIC_MODEL`. It need **not** restate `hooks`, `enabledPlugins`, or marketplaces from the shared config.
+- The file can also carry personal `env` or `model` overrides — e.g. `"model": "opus"`, or on Amazon Bedrock the inference-profile IDs (`"model": "us.anthropic.claude-opus-5-5"` plus `ANTHROPIC_DEFAULT_OPUS_MODEL` / `ANTHROPIC_DEFAULT_SONNET_MODEL` / `ANTHROPIC_DEFAULT_HAIKU_MODEL` entries in `env`, or a `modelOverrides` map). Pin the `sonnet` tier explicitly on Bedrock — left unpinned, the alias can resolve to an older Sonnet than the current one. The main-loop override is `ANTHROPIC_MODEL`. It need **not** restate `hooks` or `enabledPlugins` from the shared config.
 
 ## Customization
 
@@ -448,7 +436,7 @@ Notes:
 - **Add rules**: Drop a markdown file in `rules/` — all agents will follow it
 - **Add skills**: Create a `<name>/SKILL.md` in `skills/` — agents reference these for domain knowledge
 - **Change models**: Edit the `model` field in each agent's YAML frontmatter. Available models: `opus`, `sonnet`, `haiku`
-- **Add MCP servers**: Add entries to `.mcp.json` — servers are auto-installed via `npx`/`uvx` on first use
+- **Add MCP servers**: Create a `.mcp.json` (none ships — plugins provide MCP capability) — servers are auto-installed via `npx`/`uvx` on first use
 
 ## LLM Legal Approval
 

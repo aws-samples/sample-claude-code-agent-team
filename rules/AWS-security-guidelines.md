@@ -1,111 +1,126 @@
 # AWS Security Guidelines
 
-Service-specific security requirements for all AWS services used by agents. All agents MUST follow these guidelines when creating, configuring, or reviewing AWS resources.
+All agents MUST follow these when creating, configuring, or reviewing AWS resources.
 
-## Data Security Implementation Order
+## A Source Gate Proves The Repository, Never The Account
 
-Implement data security controls in phased priority order:
+`aws ...` verify commands read the **account**; IaC scans, `terraform validate`, linters and exposure gates read the **repository**. Neither is evidence about the other.
+
+- **Never report a security property as verified on the strength of a green source gate.** Name the subject: "`check_no_public_exposure` exits 0" does not imply "the deployed relay is not publicly invocable".
+- **A property that holds only by authorship is ungated**: if deleting the line turns no check red, it is documentation.
+- **Drift is the normal case**: date every "nothing is exposed" claim and re-measure before relying on it.
+- T3 (`testing-standards.md`) is the account check; if it cannot run, say so and mark properties **authored-and-statically-verified-only**, never passing.
+
+## Data Security Implementation Order (S3 checklist)
+
+For S3, a missing Phase 1 control is **Critical**; a missing Phase 2–3 control is **Warning**.
 
 **Phase 1** (blocks task completion):
-1. Encryption at rest: `aws <service> describe-<resource> --<id> <value> | jq '.EncryptionConfiguration'` (expect: AWS Key Management Service (AWS KMS) key ARN present)
-2. TLS enforcement: For Amazon S3, add a DENY policy to reject non-TLS requests (note: `Principal: "*"` in a DENY statement is an AWS-recommended security pattern to enforce TLS for all callers — this differs from ALLOW policies with wildcards, which grant overly broad permissions): `{"Effect": "Deny", "Principal": "*", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"], "Resource": ["arn:aws:s3:::<your-bucket>/*", "arn:aws:s3:::<your-bucket>"], "Condition": {"Bool": {"aws:SecureTransport": "false"}}}`, verify with `aws s3api get-bucket-policy`
-3. Block Public Access: `aws s3api put-public-access-block --bucket <name> --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true`, verify with `aws s3api get-public-access-block`
+1. Encryption at rest: `aws <service> describe-<resource> --<id> <value> | jq '.EncryptionConfiguration'` (expect: AWS KMS key ARN)
+2. Encryption in transit: bucket policy denying non-TLS via `aws:SecureTransport` (deny when false); `Principal: "*"` in a DENY is AWS-recommended, unlike a wildcard ALLOW: `{"Effect": "Deny", "Principal": "*", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"], "Resource": ["arn:aws:s3:::<your-bucket>/*", "arn:aws:s3:::<your-bucket>"], "Condition": {"Bool": {"aws:SecureTransport": "false"}}}`; verify `aws s3api get-bucket-policy`
+3. Block Public Access (unless public access is explicitly documented and justified): `aws s3api put-public-access-block --bucket <name> --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true`; verify `aws s3api get-public-access-block`
 
 **Phase 2** (required for review PASS):
-4. Access logging: `aws s3api put-bucket-logging --bucket <name> --bucket-logging-status file://logging.json`, verify with `aws s3api get-bucket-logging`
-5. Data classification tags: `aws s3api put-bucket-tagging --bucket <name> --tagging 'TagSet=[{Key=data-classification,Value=confidential}]'`, verify with `aws s3api get-bucket-tagging`
+4. Access logging to an audit bucket: `aws s3api put-bucket-logging --bucket <name> --bucket-logging-status file://logging.json`; verify `aws s3api get-bucket-logging`
+5. Classification tags: `aws s3api put-bucket-tagging --bucket <name> --tagging 'TagSet=[{Key=data-classification,Value=confidential}]'`; verify `aws s3api get-bucket-tagging`
 
 **Phase 3** (production requirement):
-6. Versioning: `aws s3api put-bucket-versioning --bucket <name> --versioning-configuration Status=Enabled`, verify with `aws s3api get-bucket-versioning` (expect: Status=Enabled for data-classification=confidential|internal)
-7. MFA Delete: `aws s3api put-bucket-versioning --bucket <name> --versioning-configuration Status=Enabled,MFADelete=Enabled --mfa "<device-arn> <code>"`, verify with `aws s3api get-bucket-versioning` (expect: MFADelete=Enabled for data-classification=confidential)
-8. BYOK documentation: Create `.claude/specs/<slug>/kms-key-usage.md` documenting key ARNs, rotation schedule, and access policies, flag for security review in `review.md`
+6. Versioning (buckets containing critical data): `aws s3api put-bucket-versioning --bucket <name> --versioning-configuration Status=Enabled`; verify `aws s3api get-bucket-versioning` (expect Status=Enabled for data-classification=confidential|internal)
+7. MFA Delete (buckets with sensitive data): `aws s3api put-bucket-versioning --bucket <name> --versioning-configuration Status=Enabled,MFADelete=Enabled --mfa "<device-arn> <code>"`; verify `aws s3api get-bucket-versioning` (expect MFADelete=Enabled for data-classification=confidential)
+8. BYOK (customer-managed AWS KMS keys): document key ARNs, rotation schedule, access policies in `.claude/specs/<slug>/kms-key-usage.md`; flag for security review in `review.md`. S3 also needs a documented key management strategy (rotation, access policies) — **Warning** if missing
 
 ## Data Security Verification Checklist
 
-For infrastructure handling sensitive data, verify the following:
-
-1. **Encryption at rest**: `aws <service> describe-<resource> | jq '.EncryptionConfiguration'` (expect: AWS KMS key ARN present)
-2. **Encryption in transit**: Verify TLS 1.2+ enforcement via service configuration or bucket policies
-3. **Key management**: Verify AWS KMS key usage is documented in `.claude/specs/<slug>/kms-key-usage.md`
-4. **Data classification**: `aws <service> get-<resource>-tagging | jq '.TagSet[] | select(.Key=="data-classification")'` (expect: tag present)
-5. **Access logging**: `aws <service> get-<resource>-logging` (expect: logging enabled)
-
-## Amazon Simple Storage Service (Amazon S3)
-
-- Encryption at rest using AWS KMS keys — **Critical** if missing
-- Encryption in transit via `aws:SecureTransport` bucket policy condition — **Critical** if missing
-- Block Public Access (BPA) enabled — **Critical** if missing (unless public access is explicitly documented and justified)
-- Bucket policies enforce TLS/HTTPS using `aws:SecureTransport` condition (deny when false) — **Critical** if missing
-- Versioning enabled for buckets containing critical data — **Warning** if missing
-- MFA Delete configured for buckets with sensitive data — **Warning** if missing
-- Access logging enabled to an audit bucket — **Warning** if missing
-- Data classification tags present — **Warning** if missing
-- BYOK (customer-managed AWS KMS keys) usage documented and flagged for security review — **Warning** if not documented
-- Key management strategy documented (key rotation, access policies) — **Warning** if missing
+For sensitive data: (1) **Encryption at rest** `aws <service> describe-<resource> | jq '.EncryptionConfiguration'` (expect KMS key ARN); (2) **Encryption in transit** TLS 1.2+ via service config or bucket policy; (3) **Key management** documented in `kms-key-usage.md`; (4) **Data classification** `aws <service> get-<resource>-tagging | jq '.TagSet[] | select(.Key=="data-classification")'` (expect tag); (5) **Access logging** `aws <service> get-<resource>-logging` (expect enabled).
 
 ## AWS Lambda
 
-- **Execution role permissions**: Apply least-privilege IAM policies. Each function gets its own execution role — never share roles across functions. Verify with `aws iam simulate-principal-policy --policy-source-arn <role-arn> --action-names <actions>` (expect: Deny for unused actions)
-- **Environment variable encryption**: Use AWS KMS encryption for environment variables containing sensitive data. Verify with `aws lambda get-function-configuration --function-name <name> | jq '.KMSKeyArn'` (expect: AWS KMS key ARN present for functions with sensitive env vars)
-- **VPC configuration**: Place functions in an Amazon VPC when accessing private resources (Amazon RDS, ElastiCache, internal APIs). Configure security groups to restrict outbound traffic. Verify with `aws lambda get-function-configuration --function-name <name> | jq '.VpcConfig'`
-- **Resource-based policies**: Restrict invoke permissions to specific principals. Verify with `aws lambda get-policy --function-name <name>` (expect: no wildcard principals)
-- **Reserved concurrency**: Set reserved concurrency to prevent runaway invocations from exhausting account limits
+- Least-privilege execution role per function, never shared. Verify `aws iam simulate-principal-policy --policy-source-arn <role-arn> --action-names <actions>` (expect Deny for unused actions)
+- KMS-encrypt sensitive env vars. Verify `aws lambda get-function-configuration --function-name <name> | jq '.KMSKeyArn'` (expect key ARN)
+- In a VPC, security groups restricting outbound traffic. Verify `aws lambda get-function-configuration --function-name <name> | jq '.VpcConfig'` — **`VpcConfig: null` on a deployed function is a Critical**, even if "it doesn't talk to RDS" (no network or identity boundary).
+- Invoke only by specific principals. Verify `aws lambda get-policy --function-name <name>` (expect no wildcard principals). `ResourceNotFoundException` = **no policy at all** — refusal by absence, more fragile than an explicit least-privilege grant.
+- Set reserved concurrency against runaway invocations. Prefer **no default** on the IaC variable (then supply it everywhere, incl. plan-time test harnesses) and assert the default stays absent.
+
+### Lambda Function URLs — `AWS_IAM` is TWO properties, and gating one is not gating the other
+
+**IAM auth on both halves. `AuthType: NONE` permits unauthenticated callers and is never acceptable.**
+
+| Property | Resource | Controls |
+|---|---|---|
+| `authorization_type = "AWS_IAM"` | `aws_lambda_function_url` | what the URL demands |
+| `lambda:FunctionUrlAuthType: AWS_IAM` condition (Terraform: `function_url_auth_type`) | `aws_lambda_permission` | what the *grant* permits |
+
+They are **independent** — an unconditioned grant authorises whatever the URL's auth type; checking only the URL is a one-property-for-two substitution. Every `aws_lambda_permission` with action `lambda:InvokeFunctionUrl` must carry the condition, and every `aws_lambda_function_url` needs at least one such grant — absent, empty, or any other value is a **Critical**.
+
+- **Removing a public grant is not fixing the auth type.** Both remediations are required.
+- **Order matters when remediating live.** Flip `AuthType` only after the conditioned grant is deployed, or no grant remains and every caller breaks; check the account's grants (not source) first.
+- **Verify both, against the account:**
+  ```bash
+  aws lambda get-function-url-config --function-name "$FN" --query 'AuthType' --output text   # expect AWS_IAM
+  aws lambda get-policy --function-name "$FN" --query 'Policy' --output text | jq '.Statement[]
+      | select(.Action=="lambda:InvokeFunctionUrl")
+      | .Condition."StringEquals"."lambda:FunctionUrlAuthType"'                                # expect "AWS_IAM"
+  ```
+
+### Reachability is not authorization
+
+- `401`/`403` means the endpoint **answered**: authorization held, reachability did not. A CDN is a route, not a boundary; "exposure only through CloudFront" requires the origin to refuse non-CloudFront callers.
+- **An observable unchanged across a remediation cannot distinguish the remediation from its absence** (403 before and after proves nothing); find one that moved (policy absent at the API, `AuthType` changed).
 
 ## Amazon DynamoDB
 
-- **Encryption at rest**: Use AWS KMS keys (not default AWS owned keys) for tables containing sensitive data. Verify with `aws dynamodb describe-table --table-name <name> | jq '.Table.SSEDescription'` (expect: SSEType=KMS with KMSMasterKeyArn)
-- **Point-in-time recovery**: Enable PITR for all tables. Verify with `aws dynamodb describe-continuous-backups --table-name <name> | jq '.ContinuousBackupsDescription.PointInTimeRecoveryDescription'` (expect: PointInTimeRecoveryStatus=ENABLED)
-- **IAM policies for table access**: Use fine-grained IAM conditions (`dynamodb:LeadingKeys`, `dynamodb:Attributes`) to restrict row and attribute-level access. Never grant `dynamodb:*` on production tables
-- **Data classification tags**: Apply data classification tags. Verify with `aws dynamodb list-tags-of-resource --resource-arn <arn> | jq '.Tags[] | select(.Key=="data-classification")'`
-- **Encryption in transit**: Use HTTPS endpoints only (default for AWS SDK, but verify custom clients)
+- KMS keys (not AWS owned) for sensitive tables. Verify `aws dynamodb describe-table --table-name <name> | jq '.Table.SSEDescription'` (expect SSEType=KMS with KMSMasterKeyArn)
+- PITR on all tables. Verify `aws dynamodb describe-continuous-backups --table-name <name> | jq '.ContinuousBackupsDescription.PointInTimeRecoveryDescription'` (expect PointInTimeRecoveryStatus=ENABLED)
+- Fine-grained IAM conditions (`dynamodb:LeadingKeys`, `dynamodb:Attributes`) for row/attribute access; never `dynamodb:*` on production tables
+- Classification tags. Verify `aws dynamodb list-tags-of-resource --resource-arn <arn> | jq '.Tags[] | select(.Key=="data-classification")'`
+- HTTPS endpoints only (SDK default; verify custom clients)
 
-## Amazon Relational Database Service (Amazon RDS)
+## Amazon RDS
 
-- **Encryption at rest**: Enable at creation with AWS KMS keys (cannot be enabled after creation). Verify with `aws rds describe-db-instances --db-instance-identifier <name> | jq '.DBInstances[0].StorageEncrypted, .DBInstances[0].KmsKeyId'` (expect: true with KMS key ARN)
-- **Encryption in transit**: Enforce SSL/TLS connections via parameter groups (`rds.force_ssl=1` for PostgreSQL, `require_secure_transport=ON` for MySQL). Verify with `aws rds describe-db-parameters --db-parameter-group-name <name> | jq '.Parameters[] | select(.ParameterName=="rds.force_ssl")'`
-- **Authentication**: Use IAM database authentication where supported. For password auth, store credentials in AWS Secrets Manager with automatic rotation. Verify with `aws rds describe-db-instances --db-instance-identifier <name> | jq '.DBInstances[0].IAMDatabaseAuthenticationEnabled'`
-- **Network isolation**: Place in private subnets with no public accessibility. Verify with `aws rds describe-db-instances --db-instance-identifier <name> | jq '.DBInstances[0].PubliclyAccessible'` (expect: false)
-- **Automated backups**: Enable with appropriate retention period. Verify with `aws rds describe-db-instances --db-instance-identifier <name> | jq '.DBInstances[0].BackupRetentionPeriod'` (expect: >= 7)
-- **Data classification tags**: Apply tags. Verify with `aws rds list-tags-for-resource --resource-name <arn> | jq '.TagList[] | select(.Key=="data-classification")'`
+- KMS encryption at rest, set at creation (cannot be added later). Verify `aws rds describe-db-instances --db-instance-identifier <name> | jq '.DBInstances[0].StorageEncrypted, .DBInstances[0].KmsKeyId'` (expect true with KMS key ARN)
+- IAM database auth where supported, else Secrets Manager with automatic rotation. Verify `aws rds describe-db-instances --db-instance-identifier <name> | jq '.DBInstances[0].IAMDatabaseAuthenticationEnabled'`
+- Private subnets, not publicly accessible. Verify `aws rds describe-db-instances --db-instance-identifier <name> | jq '.DBInstances[0].PubliclyAccessible'` (expect false)
+- Automated backups. Verify `aws rds describe-db-instances --db-instance-identifier <name> | jq '.DBInstances[0].BackupRetentionPeriod'` (expect >= 7)
+- TLS via parameter group (`rds.force_ssl=1` PostgreSQL, `require_secure_transport=ON` MySQL). Verify `aws rds describe-db-parameters --db-parameter-group-name <name> | jq '.Parameters[] | select(.ParameterName=="rds.force_ssl")'`
+- Classification tags. Verify `aws rds list-tags-for-resource --resource-name <arn> | jq '.TagList[] | select(.Key=="data-classification")'`
 
-## Amazon Elastic Block Store (Amazon EBS)
+## Amazon EBS
 
-- **Encryption at rest**: Enable default encryption in the account or per-volume with AWS KMS keys. Verify with `aws ec2 describe-volumes --volume-ids <id> | jq '.Volumes[0].Encrypted, .Volumes[0].KmsKeyId'` (expect: true with KMS key ARN)
-- **Snapshots**: Encrypt all snapshots. Verify with `aws ec2 describe-snapshots --snapshot-ids <id> | jq '.Snapshots[0].Encrypted'`
-- **Data classification tags**: Apply tags. Verify with `aws ec2 describe-volumes --volume-ids <id> | jq '.Volumes[0].Tags[] | select(.Key=="data-classification")'`
+- KMS encryption, account default or per volume. Verify `aws ec2 describe-volumes --volume-ids <id> | jq '.Volumes[0].Encrypted, .Volumes[0].KmsKeyId'` (expect true with KMS key ARN)
+- All snapshots encrypted. Verify `aws ec2 describe-snapshots --snapshot-ids <id> | jq '.Snapshots[0].Encrypted'`
+- Classification tags. Verify `aws ec2 describe-volumes --volume-ids <id> | jq '.Volumes[0].Tags[] | select(.Key=="data-classification")'`
 
 ## Amazon API Gateway
 
-- **Authorization**: Configure appropriate authorizers (IAM, Cognito, Lambda) for all routes — **Critical** if missing (no open/unauthenticated endpoints unless explicitly documented)
-- **Throttling**: Set rate limiting and burst limits on all stages and methods. Verify with `aws apigateway get-method-response` or `aws apigatewayv2 get-stage`
-- **WAF integration**: Attach AWS WAF web ACL for public-facing APIs — **Warning** if missing
-- **Mutual TLS**: Enable mTLS for API-to-API communication when handling sensitive data — **Warning** if missing
-- **Access logging**: Enable access logging to CloudWatch Logs or Kinesis Data Firehose. Verify with `aws apigateway get-stage --rest-api-id <id> --stage-name <stage> | jq '.accessLogSettings'` (expect: destination ARN present) — **Warning** if missing
-- **Resource policies**: Restrict API access by source IP or VPC endpoint for private APIs. Verify with `aws apigateway get-rest-api --rest-api-id <id> | jq '.policy'`
-- **Request validation**: Enable request validators for body, query string, and path parameters — **Warning** if missing
+- Authorizers (IAM, Cognito, Lambda) on all routes — **Critical** if missing (no unauthenticated endpoint unless explicitly documented)
+- Rate + burst throttling on all stages and methods. Verify `aws apigateway get-method-response` or `aws apigatewayv2 get-stage`
+- **Warning** if missing: WAF web ACL on public-facing APIs; mTLS for API-to-API with sensitive data; request validators for body, query string, path parameters; access logging to CloudWatch Logs or Firehose — verify `aws apigateway get-stage --rest-api-id <id> --stage-name <stage> | jq '.accessLogSettings'` (expect destination ARN)
+- Resource policies restrict by source IP or VPC endpoint for private APIs. Verify `aws apigateway get-rest-api --rest-api-id <id> | jq '.policy'`
+- Disable the default `execute-api` endpoint (reachable even behind a custom domain/CDN) unless it is the entry point. Verify `aws apigatewayv2 get-apis --query 'Items[].{Id:ApiId,Disabled:DisableExecuteApiEndpoint}'` (expect `true`) — **Critical** if the design says not publicly reachable and this is `false`
+- **HTTP API (v2) has no private endpoint type**; only REST (v1) supports `endpointConfiguration.types = ["PRIVATE"]` + VPC endpoint. Network-level restriction requires REST; budget for the payload change.
+- **Payload format is part of the contract**: v1 events carry `resource`/`path`/`httpMethod`, v2 `version`/`routeKey`; a v2-only discriminator 502s every v1 route. On conversion audit every envelope predicate; discriminate on envelope fields only, never the body.
 
 ## Aurora DSQL
 
-- **IAM authentication**: Use IAM database authentication — never store database passwords. Generate auth tokens via `aws dsql generate-db-connect-auth-token`. Verify IAM policies grant `dsql:DbConnectAdmin` only to required principals — **Critical** if password-based auth is used
-- **Encryption at rest**: Aurora DSQL encrypts data at rest by default using AWS-managed keys. For sensitive data, verify encryption configuration
-- **Encryption in transit**: All DSQL connections use TLS by default. Verify application connection strings use `sslmode=verify-full` — **Critical** if TLS is disabled
-- **Network isolation**: Use VPC endpoints for DSQL access from within VPCs. Verify with `aws ec2 describe-vpc-endpoints --filters Name=service-name,Values=dsql` — **Warning** if accessing over public internet from VPC workloads
-- **Fine-grained access**: Use PostgreSQL GRANT/REVOKE for table and column-level access control. Never grant `superuser` to application roles
-- **Multi-tenant isolation**: For multi-tenant schemas, enforce row-level security (RLS) policies. Verify with `readonly_query` tool: `SELECT * FROM pg_policies` (expect: RLS policies present for tenant tables)
-- **Audit logging**: Enable query logging for compliance. Verify audit trail configuration
+- IAM auth, never stored passwords; tokens via `aws dsql generate-db-connect-auth-token`; `dsql:DbConnectAdmin` only to required principals — **Critical** if password auth
+- At-rest encryption is default (AWS-managed keys); verify for sensitive data
+- TLS by default; connection strings use `sslmode=verify-full` — **Critical** if TLS disabled
+- VPC endpoints from VPC workloads. Verify `aws ec2 describe-vpc-endpoints --filters Name=service-name,Values=dsql` — **Warning** if over the public internet
+- PostgreSQL GRANT/REVOKE for table/column access; never `superuser` for application roles
+- Multi-tenant: RLS policies. Verify via `readonly_query`: `SELECT * FROM pg_policies` (expect policies on tenant tables)
+- Query logging for compliance; verify the audit trail configuration
 
 ## AWS Amplify Gen 2
 
-- **Authentication**: Use Amplify Auth (backed by Amazon Cognito) — configure MFA, password policies, and account recovery. Verify Cognito user pool settings — **Critical** if auth is unenforced on protected routes
-- **Authorization rules**: Define per-model authorization rules in Amplify data schema (`@auth` directives). Verify owner-based and group-based access — **Critical** if models are publicly readable/writable without explicit justification
-- **API keys**: Never expose Amplify API keys in client-side code for production. Use IAM or Cognito-based auth for production APIs
-- **Storage**: Configure S3 storage access levels (guest, authenticated, owner) appropriately. Verify bucket policies — **Warning** if overly permissive
-- **Environment separation**: Use separate Amplify sandbox and production environments. Never deploy dev configurations to production
+- Amplify Auth (Cognito) with MFA, password policies, account recovery; verify user pool — **Critical** if auth unenforced on protected routes
+- Per-model `@auth` rules; verify owner/group access — **Critical** if publicly readable/writable without explicit justification
+- No API keys in client-side code for production; IAM or Cognito auth for production APIs
+- S3 access levels (guest, authenticated, owner) set appropriately; verify bucket policies — **Warning** if overly permissive
+- Separate sandbox and production environments; never deploy dev configurations to production
 
 ## General Requirements
 
-- All secrets via AWS Secrets Manager or Parameter Store, a capability of AWS Systems Manager — do not inline in code or IaC
-- Tag all resources: service, environment, owner, cost-center, data-classification
-- Document key management strategy in `design.md` including rotation policies
-- Apply data classification tags (`data-classification: public|internal|confidential`) to all resources handling data
-- Enable access logging for data operations: CloudTrail, S3 access logs, database audit logs
+- Secrets only in AWS Secrets Manager or Systems Manager Parameter Store — never inline in code or IaC
+- Tag all resources: service, environment, owner, cost-center, data-classification (`data-classification: public|internal|confidential` on everything handling data)
+- Document key management strategy incl. rotation in `design.md`
+- Access logging for data operations: CloudTrail, S3 access logs, database audit logs

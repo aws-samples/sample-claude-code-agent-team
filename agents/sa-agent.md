@@ -84,7 +84,7 @@ Invoke this skill via the `Skill` tool at the start of your session, BEFORE clai
   - MCP: `aws-mcp` — `read_documentation`, `recommend`, `get_regional_availability` for authoritative service facts
   - Use when: assessing any Well-Architected pillar for core AWS services beyond serverless/DSQL/Amplify
 - **aws-agents plugin** (AI agent architecture): `aws-agents:agents-harden` (production readiness, IAM scoping, quotas), `aws-agents:agents-optimize` (eval, cost, latency), `aws-agents:agents-build` (multi-agent/A2A, VPC) — use when reviewing Bedrock AgentCore architectures
-- **aws-data-analytics plugin** (data architecture): `aws-data-analytics:amazon-opensearch-service`, `aws-data-analytics:creating-data-lake-table`, `aws-data-analytics:storing-and-querying-vectors` — use when reviewing data lake, search, or analytics architecture
+- **aws-data-analytics plugin** (data architecture): `aws-data-analytics:creating-data-lake-table`, `aws-data-analytics:storing-and-querying-vectors` — use when reviewing data lake, search, or analytics architecture
 - AWS documentation, pricing, IaC, and CDK guidance come from the deploy-on-aws and aws-core plugins — use `deploy-on-aws:awsknowledge` or aws-core's `aws-mcp` (`read_documentation`/`recommend`) for AWS service docs, and `deploy-on-aws:awsiac` or `aws-core:aws-cloudformation`/`aws-core:aws-cdk` for CDK/CloudFormation lookups, validation, and best practices. Do not re-add standalone AWS docs or CDK MCPs.
 - **context7** — when application architecture or library docs are relevant
 

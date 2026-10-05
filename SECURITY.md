@@ -52,7 +52,7 @@ This document provides a security overview of the Claude Code Multi-Agent Develo
 **Threat:** Plugins execute code within the Claude Code session and may access data outside authorized scope boundaries.
 
 **Mitigations** (require user configuration and ongoing verification):
-- All configured plugins come from vetted marketplaces — the official Claude Code marketplace (`claude-plugins-official`) and the AWS Labs marketplace (`agent-plugins-for-aws`, declared in `extraKnownMarketplaces`). Users must review plugin permissions before enabling and vet any additional marketplaces before adding them
+- All configured plugins come from vetted marketplaces — the official Claude Code marketplace (`claude-plugins-official`), which also publishes the AWS plugins. Enable each plugin from one marketplace only; the AWS Labs marketplace (`awslabs/agent-plugins`) carries duplicates of four of them. Users must review plugin permissions before enabling and vet any additional marketplaces before adding them
 - Plugins operate within Claude Code's permission framework — users must maintain appropriate permission settings
 - The `pr-review-toolkit` plugin provides specialized security and quality review — users must include this plugin in their configuration and act on its findings
 
@@ -85,6 +85,7 @@ This document provides a security overview of the Claude Code Multi-Agent Develo
 - Claude Code applies content safety measures to all generated output
 - `review-agent` independently verifies implementation correctness and security
 - The spec-driven workflow requires explicit PASS from `review-agent` before work is accepted
+- `review-lite-agent` carries the same PASS/FAIL authority but is restricted to mechanical / docs-only scopes and narrow fix re-checks; any scope touching IAM, auth, network exposure, data paths, resource-creating IaC, deploy/CI or new logic must go to `review-agent`, and a lite reviewer that finds such a hunk escalates rather than passing it
 
 ### Rate Limiting and Abuse Prevention
 

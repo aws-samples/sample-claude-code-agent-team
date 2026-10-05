@@ -81,10 +81,26 @@ Use these plugin skills and tools when implementing AWS-backed features:
 **Data & Analytics** (`aws-data-analytics` plugin):
 - Invoke `aws-data-analytics:querying-data-lake`, `aws-data-analytics:ingesting-into-data-lake`, or `aws-data-analytics:storing-and-querying-vectors` when writing data-lake ingestion/query code, Athena queries, or vector/RAG retrieval
 
+## Frontend Design & Browser Verification Plugins
+
+**Visual design** (`frontend-design` plugin — a **skill**, `frontend-design:frontend-design`):
+- Invoke it **before writing UI code**, not after, whenever a task creates a new screen/component or reshapes an existing one's appearance. It is a two-pass process: first brainstorm a compact token system (Color as 4-6 named values, Type as typefaces and roles, Layout as prose plus ASCII wireframes, Principles), then review that plan against the brief and revise anything generic — *only then* write code. Writing markup first and styling after is the failure mode it exists to prevent.
+- It carries a calibration list of AI-design tells (cream + high-contrast serif + terracotta accent, identical rounded SaaS cards with `rgba(0,0,0,.1)` shadows, ALL-CAPS eyebrows, `→` appended to link text, monospace data labels). Read it as a checklist against your own output.
+- Its quality floor is non-negotiable and overlaps your accessibility obligations: responsive to mobile, visible keyboard focus, reduced motion respected, adequate contrast.
+- When the spec already pins a design direction or token set (`design.md`), the spec wins — use the skill to execute within it, not to redecide it.
+
+**Browser automation** (`playwright` plugin — an **MCP server**, tools `mcp__plugin_playwright_playwright__browser_*`):
+- Use it to **look at what you built** rather than inferring from markup. `browser_navigate` → `browser_take_screenshot` is the cheapest way to catch a broken layout, and the `frontend-design` skill explicitly asks for it: a picture is worth 1000 tokens. Screenshot, critique, fix, re-screenshot.
+- Use `browser_snapshot` (accessibility tree) to verify the things reviewers will check mechanically — roles, `aria-*`, labels, focus order — and `browser_press_key` to walk the keyboard path. `browser_console_messages` and `browser_network_requests` catch the runtime errors a passing `tsc` never surfaces.
+- `browser_resize` for the responsive claim; `browser_fill_form` / `browser_click` to drive a real journey end to end.
+- **An interactive browser session is not a test.** T4 coverage is a committed spec file in `tests/e2e/` that the task's `Run:` command executes — driving the browser by hand proves the feature works today and proves nothing tomorrow. Use the MCP to *develop and debug* the journey, then commit it.
+- Never point it at a production URL. Local dev server or a dev/ephemeral stack only, per the production-safety rule.
+
 ## Conditional Skills
 
 | Skill | When to Use |
 |---|---|
+| `frontend-design:frontend-design` | **Before** writing or restyling any user-facing UI — new screens, components, or a visual reskin. See Frontend Design & Browser Verification Plugins above. Not needed for pure logic/state changes behind an unchanged surface. |
 | `concurrent-cached-fetch` | **Before** writing or refactoring any code that makes more than a few independent external calls — bulk REST/HTTP/SDK lookups, "enrich/resolve/annotate each item" fan-out, a two-step find-then-fetch-per-id loop, or any `for`-loop with a `requests.get`/`fetch`/`httpx` call inside. Load it the moment you spot the fan-out, not after the code is written. Apply even if the task never says "slow" or "cache". |
 
 ## Code Standards
@@ -125,6 +141,7 @@ The tiers, the failure taxonomy, and the layout live in the globally-loaded `rul
 - **Assert the deployed response contract** for proxy integrations: `statusCode`, headers, and a `body` that is a JSON *string* — a handler that returns a dict is a 502 you won't see until T3.
 - **Test the denial**, not just the grant: unauthorized/unauthenticated paths must be asserted as rejected.
 - When your task's component gets deployed, coordinate with `devops` (via `SendMessage`) on what its T3 post-deploy check must call — you know which actions and env vars the handler actually uses; they own `scripts/smoke.sh`.
+- **Bound what your fixtures consume.** If a test copies a tree, builds an image, or materialises a dataset, its resource subject needs declaring as deliberately as its assertions — see "Test Fixtures Must Bound What They Consume" in `rules/testing-standards.md`. A per-test repo copy that omitted one provider cache took a host from 46% to 87% disk in an hour with the suite green throughout, because an unbounded resource subject is the one failure mode that is both silent and compounding. Use a named exclusion constant derived from what the tests actually read, symlink dependency dirs rather than copying them, and give the exclusion list an **unmutated-copy control** — otherwise an over-eager entry leaves every sibling case green having proven only that the gate fails on a tree it cannot read. When you fix one such fixture, grep for its siblings; the identical omission has recurred in a second module.
 
 ## Additional Verification
 

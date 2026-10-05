@@ -120,7 +120,8 @@ You own `scripts/smoke.sh`: the post-deploy entry point that discovers targets *
 - **No mocks, no stubbed credentials, no `--dry-run` substitutes.** T3 is the tier with no simulation in it.
 - **Use the application's identity path**, not your admin credentials — an admin-credentialed smoke test passes on a role that is missing every permission the app needs.
 - **Per-resource minimum checks** are enumerated in `rules/testing-standards.md` (Lambda invoke + `FunctionError` + `iam simulate-principal-policy` + env-var presence; every API route called with *and* without a valid credential; `describe-table` key/GSI assertions plus an app-role round trip; publish-and-assert-the-consumer-observed-it for SQS/SNS/EventBridge; terminal `SUCCEEDED` for Step Functions; real endpoint through the load balancer for ECS/EKS). Implement all that apply to your stack.
-- **Negative auth checks are mandatory**, not a nice-to-have: a route tested only with a valid credential is a route you have not tested for exposure.
+- **Negative auth checks are mandatory**, not a nice-to-have: a route tested only with a valid credential is a route you have not tested for exposure. Note that a `401`/`403` means the endpoint **answered** — authorization held, reachability did not. If the design says a component is not publicly reachable, that is a separate assertion from "unauthenticated callers are denied", and a CDN in front of an origin is a *route*, not a boundary.
+- **Assert exposure properties against the account, never against source.** An IaC scan or bespoke "no public exposure" gate reads the repository; only an API call reads the account, and the two have already disagreed while both were honest — a source gate exited 0 correctly while the deployed function had `AuthType: NONE`, a `Principal: "*"` grant, and `VpcConfig: null`. Per `rules/AWS-security-guidelines.md` → "Lambda Function URLs", a Function URL's `AWS_IAM` setting is **two independent properties** (`authorization_type` on the URL, and the `lambda:FunctionUrlAuthType` condition on each `lambda:InvokeFunctionUrl` grant) — smoke must read both, plus `VpcConfig` and `DisableExecuteApiEndpoint`, from the live resource. Also check that the check itself emits a row: a per-resource assertion counted in a coverage floor while never producing a verdict is invisible, and one such row existed precisely for the auth type that was live-violating.
 - **Idempotent, non-interactive, run-scoped names, teardown under `trap`** even on failure — then verify teardown by querying the cloud for leftovers across every resource category, not just the ones the script iterates (see the teardown bug class above).
 - **Never point it at production.** Dev/ephemeral stack only; if you cannot tell, it is production — escalate per the production-safety guidance in `rules/AWS-security-guidelines.md`.
 - **Wire every tier into CI** — unit and integration on each commit, `deploy → smoke → teardown` on the deploy path — with the smoke stage failing the pipeline rather than warning.
@@ -195,7 +196,15 @@ Required detail level: purpose, inputs/outputs (resource names, ARNs, endpoints,
 ### aws-data-analytics Plugin
 - `aws-data-analytics:creating-data-lake-table` — provision S3 Tables / managed Iceberg, Glue catalog registration, partitioning, access control
 - `aws-data-analytics:connecting-to-data-source` / `aws-data-analytics:ingesting-into-data-lake` — wire JDBC sources and Glue ETL ingestion
-- `aws-data-analytics:amazon-opensearch-service` — provision/operate OpenSearch domains and Serverless collections
+
+## Browser Tier in CI (`playwright` plugin)
+
+When you wire the T4 browser journeys into CI, the `playwright` MCP (`mcp__plugin_playwright_playwright__browser_*`) is for *your* interactive debugging of the pipeline — reproducing a flake, confirming a URL is reachable from the runner's perspective. The committed CI step runs the project's own Playwright install and spec files, not the MCP.
+
+- Pin the Playwright version in the project lockfile and install browsers non-interactively (`npx --yes playwright install --with-deps chromium`); an unpinned `@latest` browser download is a non-reproducible build.
+- Headless, and the target URL comes from stack outputs or an env var — never a hardcoded endpoint, never production.
+- The step must fail the job on a failed journey. A browser suite whose exit code is swallowed is the "verify the verifier" failure mode.
+- Persist screenshots/traces as artifacts on failure; a browser failure with no artifact is undiagnosable after the runner is gone.
 
 ## Plugin Agents (Local Subagents)
 
