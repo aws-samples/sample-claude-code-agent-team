@@ -18,7 +18,7 @@ User -> main agent as fullstack-agent (plan) -> Handoff Package -> same main age
 | coding-agent | Application code and tests | sonnet | Source code, test files |
 | devops-agent | Infrastructure, CI/CD, containers, docs | sonnet | IaC files, CI configs, READMEs |
 | review-agent | Code review and quality verification | opus | review.md (per group), review-e2e.md (end-to-end) only |
-| review-lite-agent | Lighter review for mechanical / docs-only scopes and narrow cycle-2/3 fix checks | opus | same files as review-agent |
+| review-lite-agent | Default reviewer — group scopes and cycle-2/3 fix checks; escalates hunks it can't verify | opus | same files as review-agent |
 | sa-agent | Well-Architected reviews (on-demand) | opus | sa-review.md |
 
 ## Coordination Model
@@ -27,7 +27,7 @@ Agents coordinate through two mechanisms:
 1. **Shared task list** (`TaskCreate`/`TaskUpdate`/`TaskList`) — real-time status tracking
 2. **Direct messaging** (`SendMessage`) — interface clarifications, blocker notifications, review handoffs
 
-The team lead owns the workflow lifecycle: spawning teammates (named background `Agent` instances in the session's implicit team), delegating work, monitoring progress, and cleanup (automatic at session end).
+The team lead owns the workflow lifecycle: spawning teammates (named background `Agent` instances in the session's implicit team), assigning every task to a named instance (teammates never self-claim), writing rulings into task descriptions rather than only messages, monitoring liveness, and cleanup (automatic at session end). Disk (`tasks.md`, sentinels, git) is ground truth; messages and the task store lag and drop.
 
 ## Security Considerations
 

@@ -58,7 +58,7 @@ Tasks tracked in two synced places:
 
 Maximize parallelism: no shared file writes -> same group. Infrastructure before app code. Shared interfaces before consumers. SA review runs parallel with implementation (reviews design, not code).
 
-**Author for a worker pool, not a single worker.** The lead spawns *parallel pools* of same-role agents (up to 6 `coding`, 2 `devops`, 4 `review`) that self-claim from a shared queue. To keep them saturated:
+**Author for a worker pool, not a single worker.** The lead spawns *parallel pools* of same-role agents (up to 6 `coding`, 2 `devops`, 4 `review`); the lead assigns each task to a named instance (`TaskUpdate(owner=<instance>)`) and routes the next one on completion — teammates never self-claim. To keep them saturated:
 - Make groups **wide** — as many file-disjoint same-role tasks per group as there are instances of that role. A group with one fat task starves the pool; split fat tasks along file/module boundaries.
 - Make groups **few** — only start a new group when a real dependency forces a barrier. Independent work stays in the same group.
 - Front-load a shared interface as a small early group so all dependents then run in parallel.

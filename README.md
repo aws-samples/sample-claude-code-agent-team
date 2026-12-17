@@ -16,7 +16,7 @@ This repo provides a sample `.claude` configuration with five core agents that w
 | **coding-agent** | Implements features and writes tests from specs | sonnet | high |
 | **devops-agent** | Infrastructure, CI/CD, containers, and documentation | sonnet | xhigh |
 | **review-agent** | Reviews implementations for correctness, security, and quality | opus | xhigh |
-| **review-lite-agent** | Lighter reviewer for mechanical / docs-only scopes and narrow cycle-2/3 fix verification — same authority and output contract as `review-agent`, fast path only | opus | medium |
+| **review-lite-agent** | **Default reviewer** for group scopes and cycle-2/3 fix verification — same authority and output contract as `review-agent`, lower depth; escalates any hunk it can't verify | opus | medium |
 
 ¹ From `fullstack-agent`'s frontmatter, which applies only if it is spawned as a subagent. When the main agent assumes the role (the normal case), the session's own model and effort level apply — set them with `/model` and `/effort`.
 
@@ -31,22 +31,24 @@ Additional on-demand agents:
 ```
 main agent as fullstack-agent (plan + research) → Handoff Package
    → same main agent, still in the lead role, drives the build
-      → coding-agent ×N + devops-agent ×N (build in parallel, self-claiming from a shared queue)
+      → coding-agent ×N + devops-agent ×N (build in parallel, each working only the tasks the lead assigned it by name)
       → review-agent ×N (analysts review slices in parallel; 1 synthesizer owns the verdict)
-        or review-lite-agent ×1 (mechanical / docs-only scopes, narrow fix re-checks)
+        or review-lite-agent ×1 (the default: group scopes, fix re-checks)
       → main agent (reads the synthesizer's single verdict → next group or fix)
 ```
 
 1. **Plan** — the main agent assumes the role of `fullstack-agent`, researches the problem, writes a spec (`spec.md`, `design.md`), and creates a **wide, file-disjoint** task plan (`tasks.md`) sized so a pool of same-role agents can each claim a task at once
 1a. **Hand off** — planning stops there with a **Handoff Package** (spawn plan, `TaskCreate` payloads, group order, open risks) that the main agent then executes as lead. The role runs in the main agent rather than as a subagent because a subagent cannot spawn its own subagents (the harness allows one nesting level), so only the top of the session can drive the pool. The lead is a *role* — teammates message whoever holds it
-2. **Build** — the main agent, in the lead role, spawns parallel worker pools (up to **6 `coding`**, **2 `devops`**, **4 `review`**) as named background `Agent` teammates in the session's implicit team; instances self-claim unclaimed, unblocked tasks from the shared queue and drain it concurrently
-3. **Review** — sized to risk: the lead names a tier per scope. Mechanical or docs-only scopes (and narrow cycle-2/3 fix re-checks) go to a single `review-lite-agent`; anything touching IAM, auth, exposure, data paths, resource-creating IaC, deploy/CI or new logic goes to `review-agent`. The `review-agent` pool reviews in parallel: analysts each review a disjoint slice and message findings to one **synthesizer**, who merges everything into a single `review.md` and emits the group verdict (exactly one `review.md` and one PASS/FAIL per cycle; a lone reviewer handles small, cohesive groups)
+2. **Build** — the main agent, in the lead role, spawns parallel worker pools (up to **6 `coding`**, **2 `devops`**, **4 `review`**) as named background `Agent` teammates in the session's implicit team; the lead assigns every task to a named instance (`TaskUpdate(owner=<instance>)`) and routes the next one as each completes. Teammates never self-claim: `TaskGet` does not reliably show owners, and self-claiming has put several instances on one task, each writing the same code into one file
+3. **Review** — sized to risk, defaulting to `review-lite-agent` for speed and cost: it takes group scopes and cycle-2/3 fix re-checks and escalates any hunk it can't verify. `review-agent` takes the end-to-end review, groups that later groups build on, and complex cross-cutting IAM/auth/exposure scopes; `sa-agent` is compensating coverage when a lite reviewer took a security scope. The `review-agent` pool reviews in parallel: analysts each review a disjoint slice and message findings to one **synthesizer**, who merges everything into a single `review.md` and emits the group verdict (exactly one `review.md` and one PASS/FAIL per cycle; a lone reviewer handles small, cohesive groups)
 4. **Fix** — if a review fails, the lead creates fix tasks scoped to the findings and loops back to build, re-verified by the next cycle of that same review scope
 5. **End-to-end review** — once every group has PASSed, one final review of the *integrated* deliverable (`review-e2e.md`): cross-group seams, end-to-end flows against the spec's acceptance criteria, whole-repo security/IaC posture, and any live-validation gate not yet run against the assembled system
 
 Every step of that loop is gated on the **four test tiers** in `rules/testing-standards.md`: **T1** unit (isolated logic), **T2** integration and contract (components against each other, with every shared schema asserted from both sides), **T3** deployed-resource verification (the live resource exercised with the application's own identity — no mocks), and **T4** end-to-end journeys against the spec's acceptance criteria. The tiers exist because a green deployment proves only that the control plane accepted your resource definitions: it does not prove the Lambda's execution role has the action the handler calls, that the table's key schema matches the queries the code runs, that the authorizer is attached, or that the env vars the code reads were ever wired. `fullstack-agent` plans the tier coverage (`test-plan.md`), `coding-agent` owns T1/T2, `devops-agent` owns T3 post-deploy smoke and the CI wiring, and `review-agent` treats a missing tier — or an assertion aimed at a mock — as a FAIL rather than a suggestion.
 
 The build-review loop is bounded: **3 review cycles per review scope, non-resetting**. Each task group is a scope with its own 3 (`review.md`), and the end-to-end review is a separate scope with its own 3 (`review-e2e.md`) — the counts are independent and never pooled, so an unused group cycle can't fund the end-to-end pass and the end-to-end pass is not a fourth cycle for a group that already failed 3 times. A cycle is spent when a synthesizer is *spawned* (replacements and retries after an interruption included), cycle 3 is **terminal**, and a cycle-3 FAIL reports that scope — the group, or the whole deliverable — blocked for your decision instead of starting a fourth round.
+
+**Stalls, not crashes, are the common failure** in long builds: a teammate goes idle while its background run finishes, a watcher shell never exits, or the lead ends its turn with nothing to wake it. The lead therefore checks liveness three ways at once (agent state, host processes, workload containers), treats an idle teammate that says it is "waiting on a run" as stalled, watches long runs itself, never ends a turn with work left unless something will wake it, and after a `/compact` rebuilds its state from `RESUME-HERE.md` without being asked. Deploys, billable runs, destroys and pushes are named **user gates** (`Deploy-1`, `R-1`, …), approved by you; an IaC apply the permission classifier refuses becomes a driver script you run with `!`, never a retry through another agent.
 
 Pool sizes are ceilings, not quotas — the lead sizes each pool to the parallel width of the task graph (tiny jobs spawn 1 each). Agents coordinate through shared tasks (`TaskCreate`/`TaskUpdate`/`TaskList`) and direct messaging (`SendMessage`); the lead spawns teammates as named background `Agent` instances in the session's implicit team, which is cleaned up automatically when the session ends.
 
@@ -229,7 +231,7 @@ Scope the audit to one area:
 │   ├── coding-agent.md         # Implements features and tests
 │   ├── devops-agent.md         # Infrastructure, CI/CD, containers, docs
 │   ├── review-agent.md         # Code review and quality verification
-│   ├── review-lite-agent.md    # Lighter reviewer — mechanical/docs-only scopes, narrow fix re-checks
+│   ├── review-lite-agent.md    # Default reviewer — group scopes, fix re-checks
 │   └── sa-agent.md             # AWS Solutions Architect — Well-Architected reviews
 ├── rules/                      # Global behavioral rules for all agents (auto-loaded every session)
 │   ├── AWS-security-guidelines.md # AWS security best practices and production safeguards
@@ -250,7 +252,7 @@ Scope the audit to one area:
 │   ├── team_hook_common.py            # Shared payload-parsing, audit-log, and exit-contract helpers
 │   ├── task_created_format_check.py   # TaskCreated → enforce role/file/acceptance/Run task shape
 │   ├── task_completed_verify_gate.py  # TaskCompleted → require Run command + verification sentinel
-│   └── teammate_idle_workcheck.py     # TeammateIdle → nudge if claimable work remains for the role
+│   └── teammate_idle_workcheck.py     # TeammateIdle → nudge on own open tasks; never invites claiming
 └── settings.json               # Claude Code settings (env vars, enabled plugins, hook wiring)
 ```
 
@@ -271,7 +273,7 @@ Scope the audit to one area:
 | Rule | Purpose |
 |------|---------|
 | `AWS-security-guidelines.md` | Enforces AWS security best practices including least-privilege access, production safeguards, and credential handling |
-| `agent-team-protocol.md` | Shared teammate lifecycle — claiming tasks, communication patterns, verification gates (machine-enforced via `hooks/`; see [Hooks](#hooks)), and blocker reporting. Loaded as a rule (not a skill) so every spawned teammate inherits it without invoking `Skill` |
+| `agent-team-protocol.md` | Shared teammate lifecycle — assignment by name, long runs and idling, communication patterns, verification gates (machine-enforced via `hooks/`; see [Hooks](#hooks)), and blocker reporting. Loaded as a rule (not a skill) so every spawned teammate inherits it without invoking `Skill` |
 | `testing-standards.md` | The four test tiers every deliverable must pass — **T1** unit, **T2** integration/contract, **T3** deployed-resource verification, **T4** end-to-end journey — plus the failure taxonomy they exist to catch (missing execution-role permission, table key schema that doesn't match the code's queries, unattached authorizer or API key, env var never wired in IaC, resource policy missing, consumer that never receives the event). Encodes that a green `deploy` is not a pass, that assertions never target mocks, that every new permission/env var/schema element needs a check that would fail without it, and that a skipped tier is declared rather than silent. Loaded as a rule so the gate applies to every session and every agent |
 | `execution-hygiene.md` | Non-interactive execution (`-y`/`--yes`/`--no-input`, disabled pagers, no TTY assumptions) and per-language dependency isolation (venvs, `node_modules`, cargo, go mod) with version pinning and lock files. Loaded as a rule so every session — team or solo — inherits it |
 
@@ -292,7 +294,7 @@ Three Python scripts in `hooks/` machine-enforce the agent-team protocol. They a
 |-------|--------|-------------|
 | `TaskCreated` | `task_created_format_check.py` | Rolls back creation unless the task carries a `[role]` tag, both `\| files \| acceptance` pipe sections, and a `Run: <command>` |
 | `TaskCompleted` | `task_completed_verify_gate.py` | Blocks completion unless the task has a `Run:` command **and** the owning teammate wrote a verification sentinel after that command passed |
-| `TeammateIdle` | `teammate_idle_workcheck.py` | Nudges a teammate that is going idle while unclaimed, unblocked tasks tagged with its role still exist (capped at 2 nudges per claimable set, loop-safe) |
+| `TeammateIdle` | `teammate_idle_workcheck.py` | Nudges a teammate going idle while a task **assigned to it** is still open and unblocked: check the run's real state and continue, or report the blocker (capped at 2 nudges per set). If it holds nothing but unassigned work for its role is queued, one nudge tells it to tell the lead it's free and **not** to claim. Loop-safe, fail-open |
 
 ### Task shape
 
@@ -428,7 +430,7 @@ JSON
 Notes:
 - **Scope to least privilege.** Each entry is a tool Claude Code may then run without asking. A bare name like `"Bash"` or `"Edit"` approves *every* use; prefer scoped forms — `"Bash(npm test:*)"`, `"WebFetch(domain:...)"` — for anything with side effects, and grant only what you're comfortable auto-approving.
 - Same shape as the repo's own [`.claude/settings.local.json`](.claude/settings.local.json), which ships with an empty `allow` list.
-- The file can also carry personal `env` or `model` overrides — e.g. `"model": "opus"`, or on Amazon Bedrock the inference-profile IDs (`"model": "us.anthropic.claude-opus-5-5"` plus `ANTHROPIC_DEFAULT_OPUS_MODEL` / `ANTHROPIC_DEFAULT_SONNET_MODEL` / `ANTHROPIC_DEFAULT_HAIKU_MODEL` entries in `env`, or a `modelOverrides` map). Pin the `sonnet` tier explicitly on Bedrock — left unpinned, the alias can resolve to an older Sonnet than the current one. The main-loop override is `ANTHROPIC_MODEL`. It need **not** restate `hooks` or `enabledPlugins` from the shared config.
+- The file can also carry personal `env` or `model` overrides — e.g. `"model": "opus"`, or on Amazon Bedrock the inference-profile IDs (`"model": "us.anthropic.claude-opus-5-5"` plus `ANTHROPIC_DEFAULT_OPUS_MODEL` / `ANTHROPIC_DEFAULT_SONNET_MODEL` / `ANTHROPIC_DEFAULT_HAIKU_MODEL` entries in `env`, or a `modelOverrides` map). Pin the `sonnet` tier explicitly on Bedrock — left unpinned, the alias can resolve to an older Sonnet than the current one. Set `ANTHROPIC_DEFAULT_HAIKU_MODEL` too: on Bedrock, Claude Code's own background tasks otherwise run on Sonnet rather than Haiku. The main-loop override is `ANTHROPIC_MODEL`. It need **not** restate `hooks` or `enabledPlugins` from the shared config.
 
 ## Customization
 

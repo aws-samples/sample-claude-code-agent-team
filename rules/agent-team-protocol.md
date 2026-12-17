@@ -11,13 +11,13 @@ Global rule for every teammate; a **team lead** coordinates. Companions: `execut
 ## Lifecycle and communication
 
 1. Receive delegation (spec path, tasks) via `SendMessage`; read `spec.md` and `design.md` first
-2. Claim via `TaskUpdate` (-> `in_progress`); context in `tasks.md`; blocked tasks auto-unblock
+2. Work only tasks the lead assigned to you by name (owner = your instance name); set each `in_progress` via `TaskUpdate` when you start. Context lives in `tasks.md` and the task **description**, where the lead writes rulings and reopens: re-read it with `TaskGet` before acting on a message. Blocked tasks auto-unblock.
 3. Implement exactly what the task says
 4. Pass the Verification Gate, then `TaskUpdate` (-> `completed`)
 5. `tasks.md`: `- [x] [role] description` + `> Done. <summary>`
-6. `SendMessage` the lead and dependent teammates; then self-claim unclaimed tasks for your role
+6. `SendMessage` the lead and dependent teammates, then wait for your next assignment. **Never claim an unowned task or a peer's task**, even when an idle-hook nudge lists one; tell the lead once that you are free.
 
-Teammates directly: interfaces, dependencies, outputs they need. Lead: blockers needing decisions, completion reports, scope/spec questions. Blocker: `[!]` in `tasks.md` with specifics + message the lead; same blocker after two attempts → lead escalates to user. Tools: `SendMessage`, `TaskUpdate` (claim/complete), `TaskList`/`TaskGet` (status).
+Teammates directly: interfaces, dependencies, outputs they need. Lead: blockers needing decisions, completion reports, scope/spec questions. Blocker: `[!]` in `tasks.md` with specifics + message the lead; same blocker after two attempts → lead escalates to user. Tools: `SendMessage`, `TaskUpdate` (start/complete your own tasks), `TaskList`/`TaskGet` (status). **Lead**: assign every task by name with `TaskUpdate(owner=<instance>)`, set at creation or before the teammate starts, and route each next task on completion; put rulings in the task description, not `metadata` (teammates cannot see it).
 
 ## Verification Gate
 
@@ -56,7 +56,14 @@ Fail-open settings.json hooks (`hooks/` via `$CLAUDE_PROJECT_DIR`), logging to `
    ```
 
    Real team name, numeric task id; consumed on success, not reusable. Bypass: `[skip-verify]` (e.g. docs-only).
-3. **`TeammateIdle`**: unclaimed unblocked tasks for your role → claim one (`TaskUpdate(owner=<you>, status=in_progress)`) or confirm done to the lead; idles after 2 nudges for the same task set.
+3. **`TeammateIdle`**: (a) a task **assigned to you** is still open and unblocked → check your run's real state and continue, complete it, or tell the lead exactly what blocks you (up to 2 nudges for the same set); (b) you hold no open task but unassigned work for your role is queued → tell the lead you are free and **do not claim** (1 nudge). It never asks you to claim.
+
+## Long Runs and Idling
+
+- Start any run longer than about two minutes with `run_in_background: true` and wait for its completion notification. Never poll with `pgrep -f "<literal pattern>"`: it matches your own watcher shell, so the loop never exits. If you must poll, use `kill -0 <pid>` or a bracket pattern.
+- After a Bash timeout, assume the process survived: find and kill it before retrying, never start a second copy.
+- When a run completes, read its real exit status and log, record evidence, and report or start the next leg **in the same turn**. On waking for any reason, re-check the run's real state before resuming a wait.
+- Never word a status to imply you are watching something.
 
 ## Ambiguity
 
@@ -67,9 +74,10 @@ Missing detail: `spec.md`/`design.md`, then ask lead or teammate. Several valid 
 Messages, idle pings and the task store lag and drop.
 - **Disk is ground truth**: `tasks.md` > sentinels > `git diff` > files, not `TaskList`/`TaskGet` or messages. Verify any status claim against the artifact first.
 - **Silence is not death**: no message or no visible process proves nothing; never conclude a peer failed from silence alone.
+- **Idle is not waiting.** An idle agent watches nothing; "still running" decays the moment it is sent. Leads: before relaying or trusting an in-flight claim, check agent state (`ListAgents`), host processes (bracket-trick `pgrep -fl '[p]ytest'`) and workload containers (`docker ps`) together; idle + "waiting on a run" is a stall: nudge with the evidence.
 - **A `SendMessage` success is not delivery.** Never report a peer's state or your coverage from it; confirm by the recipient naming the ids/artifacts it holds (its inventory is evidence, your outbox is not). If a re-send fails too, record that channel as unusable.
 - **Ignore stale replays**: assignment for a done/`[x]`/sentinel-present or "not found" task → no action, no re-verify, no re-report; reply at most once.
-- **Claim atomically**: set owner, confirm via one `TaskGet` that no peer owns it; the later racer backs off. Edit only your task's declared paths.
+- **Ownership comes from the lead, never from a race.** `TaskGet` does not reliably show owners, so self-claiming once put four instances on one task, each appending the same code to one file. Work only tasks whose owner is you; edit only their declared paths.
 - **Unique instance names**, never a suffix of a live one; use lead-assigned names; address and sign evidence by exact instance name. Leads: never re-request a live name (`devops-3`, not `devops-1-2`).
 - **Relayed claims**: attribute a third party's state ("X reports Y is blocked") or verify it on disk.
 
@@ -78,7 +86,7 @@ Messages, idle pings and the task store lag and drop.
 **Any report another agent must act on goes to a file first; the message carries the pointer.** Applies to analyst filings above all, and to any measurement handoff, evidence bundle or finding set a peer consumes. Why: messaging fails invisibly.
 - Path `/tmp/<your-instance-name>-filing.md`, never `.claude/specs/<slug>/` (it would be a second, un-adjudicated record); durable copies go to the project's evidence location or outside the repo.
 - Self-contained; explicit ids on every item (`R14-W1`, …).
-- Amend append-only, never in place, proved by a prefix comparison plus a failing control.
+- Amend append-only, never in place, proved by a prefix comparison plus a failing control. Exception: a block meant to be copied verbatim into a durable record (a `## D-nnn` entry) is amended **in place** so exactly one copy exists. Verify the heading count is 1, delete nothing, add an amendment log, and flag the departure to the lead.
 - Confirm receipt by the recipient naming the ids it holds.
 - Missing pointer → search plausible paths before concluding nothing was filed. Silence is not absence of work: ask the author; never narrow coverage on it.
 

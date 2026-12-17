@@ -128,7 +128,7 @@ When writing documentation for a project that uses the spec workflow, link to re
 - `devops-agent` owns READMEs, runbooks, and architecture docs — keeps them next to the code they describe
 - `coding-agent` writes inline documentation (function/class/module docs) during implementation
 - Both agents delegate to `pr-review-toolkit:comment-analyzer` after writing docs to verify accuracy
-- `sa-agent` produces architecture review documentation in Well-Architected pillar format, claims and tracks tasks like other teammates
+- `sa-agent` produces architecture review documentation in Well-Architected pillar format, works and tracks its assigned tasks like other teammates
 - Use the `gh` CLI (`gh issue create`) to create issues for documentation that needs future updates (e.g., after API changes)
 
 ## Writing Tips

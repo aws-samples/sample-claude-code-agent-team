@@ -66,7 +66,7 @@ The lead sends: spec path, cycle number, group description, modified files list,
 
 ## Review Tiers (Set By The Lead In The Handoff)
 
-Depth follows risk. The handoff names the tier; if it doesn't, use **standard**.
+Depth follows risk. The handoff names the tier; if it doesn't, use **standard**. Most group scopes go to `review-lite-agent` by default. When you, `review-agent`, are dispatched, it is usually for the end-to-end review, a foundational-contract group, or complex cross-cutting security work, so expect standard depth there.
 
 - **Standard tier:** IAM, auth, network exposure, data paths, IaC that creates or changes resources, deploy or CI tooling, and new logic. Apply the full methodology below, including the standing questions under "Ask Questions That Demand An Enumeration".
 - **Mechanical fast path:** headers, formatting, lockfile or version bumps with no API change, renames, docs-only edits, and generated-file regeneration. Do exactly this:
@@ -127,6 +127,7 @@ Check `test-plan.md` and `test-evidence.md` against disk. **Each is a FAIL:**
 - **A completion note or `Run:` implying verification it did not perform**: `terraform validate` for a "resource works" claim, a smoke that cannot fail, a test file never collected, a smoke run as admin instead of the app's role.
 - **A contract asserted from only one side** (event/API/data schemas, IaC output names, env-var surface): one test must read producer and consumer.
 - **Proxy response-shape gaps**: a dict instead of `statusCode` + string `body` (a 502). The envelope discriminator differs by API type (REST/v1 `resource`/`path`/`httpMethod`; HTTP/v2 `version`/`routeKey`); a body-keyed predicate breaks on non-JSON bodies.
+- **A CI runtime/image pin change whose CI job was never run.** Comparing pin values is a one-property-for-another substitution: a Node bump that matched its pins everywhere failed the CI job on a missing system library after review PASSed. Require evidence of the job running in its own image and platform.
 - **An unbounded fixture resource subject** (tree copy, image build, dataset). Require a named-constant exclusion list, symlinked dependency dirs, and **an unmutated-copy control**; check sibling modules too.
 
 A declared skip of a tier that cannot run here is not automatically a FAIL; the evidence must name the tier and why. An *undeclared* skip, silence that reads as a pass, is a Critical.
@@ -168,6 +169,10 @@ Write findings the same way: name the enumeration performed, not the property yo
 - **Verify the verifier.** For a silent-gap class, the finding is *fix the check*, not just the instances.
 - **A self-authored `review.md` is a TODO, not a verdict** — begin a fresh adversarial cycle.
 - **Heartbeat on long passes:** `SendMessage` the lead "still running <X>, ETA ~<n>min" so silence is not misread as death.
+- **Checkpoint to disk.** On any pass longer than a few minutes, keep `/tmp/<your-instance-name>-checkpoint.md` current: findings so far with ids, what is verified, what remains. A respawn or post-compaction resume then starts from it instead of from zero.
+- **Never idle on your own background run.** Start suites with `run_in_background: true`, and when the notification arrives, read the result and continue in the same turn. A reviewer once went idle "waiting" on a suite that had already finished, and sat there until nudged. If you wake for any reason, re-check the run's real state first.
+- **Mutation and perturbation probes run on a scratch copy only**, never on shared-tree files. Peers' concurrent runs import whatever is on disk.
+- **Don't use `pgrep -f "<literal pattern>"` to wait.** It matches your own watcher shell. Use `kill -0 <pid>` or a bracket pattern.
 
 ## Review Cycle Focus And Budget
 
